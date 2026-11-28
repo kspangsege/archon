@@ -24,7 +24,6 @@ import typing
 import abc
 import dataclasses
 import collections.abc as _cabc
-import types
 import enum
 import bisect
 import datetime
@@ -35,6 +34,7 @@ import archon.text_pos as _tp
 import archon.cpp_preprocess._tokenize as _ct
 import archon.cpp_preprocess._unpack as _cu
 import archon.cpp_preprocess._directive as _cd
+import archon.cpp_preprocess._config as _cc
 
 
 # Streaming C++26 preprocessor.
@@ -47,8 +47,8 @@ import archon.cpp_preprocess._directive as _cd
 # before having seen the end of input.
 #
 def preprocess(root_file_index: int, root_source: Source, app: Application,
-               config: Config | None = None) -> _cabc.Iterator[_ct.Token]:
-    return _preprocess(root_file_index, root_source, app, config or Config())
+               config: _cc.Config | None = None) -> _cabc.Iterator[_ct.Token]:
+    return _preprocess(root_file_index, root_source, app, config or _cc.Config())
 
 
 class Application(abc.ABC):
@@ -131,149 +131,6 @@ class ResolvedPosition:
     pos_on_line: int  # Zero based
 
 
-# C++26 requires that `stdcpp_threads` is true if `stdc_hosted` is true.
-#
-@dataclasses.dataclass(slots=True)
-class Config:
-    encoding_info: _cu.EncodingInfo = dataclasses.field(default_factory=_cu.EncodingInfo)
-    cplusplus: int = 202603                 # `__cplusplus` (yyyymm)    FIXME: C++26 is not yet finalized           
-    date: datetime.datetime | None = None   # `__DATE__` and `__TIME__` ("now" if `None`)
-    stdc: bool | None = None                # `__STDC__` (undefined if `None`)
-    stdc_hosted: bool = True                # `__STDC_HOSTED__`
-    stdc_mb_might_neq_wc: bool = False      # `__STDC_MB_MIGHT_NEQ_WC__` (undefined if `False`)
-    stdc_iso_10646: int | None = None       # `__STDC_ISO_10646__` (yyyymm, undefined if `None`)
-    stdcpp_default_new_alignment: int = 16  # `__STDCPP_DEFAULT_NEW_ALIGNMENT__`
-    stdcpp_threads: bool = True             # `__STDCPP_THREADS__` (undefined if `False`)
-    stdcpp_float16_t: bool = False          # `__STDCPP_FLOAT16_T__` (undefined if `False`)
-    stdcpp_float32_t: bool = False          # `__STDCPP_FLOAT32_T__` (undefined if `False`)
-    stdcpp_float64_t: bool = False          # `__STDCPP_FLOAT64_T__` (undefined if `False`)
-    stdcpp_float128_t: bool = False         # `__STDCPP_FLOAT128_T__` (undefined if `False`)
-    stdcpp_bfloat16_t: bool = False         # `__STDCPP_BFLOAT16_T__` (undefined if `False`)
-    feature_test_macros: _cabc.Mapping[str, int | None] = FEATURE_TEST_MACROS
-    predefined_macros: _cabc.Sequence[PredefinedMacro] | None = None
-
-
-type Macro = PredefinedMacro | RegularMacro
-
-@dataclasses.dataclass(slots=True, frozen=True)
-class MacroBase:
-    signature: _cd.MacroSignature
-
-@dataclasses.dataclass(slots=True, frozen=True)
-class PredefinedMacro(MacroBase):
-    require_paren: bool  # Occurrence of macro name is always an invocation
-    func:          MacroFunction
-
-@dataclasses.dataclass(slots=True, frozen=True)
-class RegularMacro(MacroBase):
-    replacement:    tuple[_cd.ReplaceElem, ...]
-    definition_pos: _ct.Position
-
-
-# When invoked by the preprocessor, the preprocessor guarantees that `arguments` is not
-# `None` when and only when the macro is function-like, and it guarantees that `va_args` is
-# not `None` when and only when the macro is variadic. The macro can only be variadic if it
-# is function-like.
-#
-# The function must return `None` if and only if an error occurred.
-#
-class MacroFunction(typing.Protocol):
-    def __call__(self, invoc_pos: _ct.Position, /, arguments: list[MacroArg] | None,
-                 va_args: MacroArg | None) -> list[_ct.Token] | None:
-        ...
-
-
-@dataclasses.dataclass(slots=True)
-class MacroArg:
-    tokens:  list[_ct.Token]
-    end_pos: _ct.Position
-
-
-# [tab:cpp.predefined.ft] from N5050 (78 entries; values are yyyymm integers, formatted with
-# a trailing `L` when registered as predefined macros)
-#
-FEATURE_TEST_MACROS: _cabc.Mapping[str, int] = types.MappingProxyType({
-    "__cpp_aggregate_bases": 201603,
-    "__cpp_aggregate_nsdmi": 201304,
-    "__cpp_aggregate_paren_init": 201902,
-    "__cpp_alias_templates": 200704,
-    "__cpp_aligned_new": 201606,
-    "__cpp_attributes": 200809,
-    "__cpp_auto_cast": 202110,
-    "__cpp_binary_literals": 201304,
-    "__cpp_capture_star_this": 201603,
-    "__cpp_char8_t": 202207,
-    "__cpp_concepts": 202002,
-    "__cpp_conditional_explicit": 201806,
-    "__cpp_consteval": 202211,
-    "__cpp_constexpr": 202406,
-    "__cpp_constexpr_dynamic_alloc": 201907,
-    "__cpp_constexpr_exceptions": 202411,
-    "__cpp_constexpr_in_decltype": 201711,
-    "__cpp_constexpr_virtual_inheritance": 202506,
-    "__cpp_constinit": 201907,
-    "__cpp_contracts": 202502,
-    "__cpp_decltype": 200707,
-    "__cpp_decltype_auto": 201304,
-    "__cpp_deduction_guides": 202207,
-    "__cpp_delegating_constructors": 200604,
-    "__cpp_deleted_function": 202403,
-    "__cpp_designated_initializers": 201707,
-    "__cpp_enumerator_attributes": 201411,
-    "__cpp_expansion_statements": 202506,
-    "__cpp_explicit_this_parameter": 202110,
-    "__cpp_fold_expressions": 201603,
-    "__cpp_generic_lambdas": 201707,
-    "__cpp_guaranteed_copy_elision": 201606,
-    "__cpp_hex_float": 201603,
-    "__cpp_if_consteval": 202106,
-    "__cpp_if_constexpr": 201606,
-    "__cpp_impl_coroutine": 201902,
-    "__cpp_impl_destroying_delete": 201806,
-    "__cpp_impl_reflection": 202603,
-    "__cpp_impl_three_way_comparison": 201907,
-    "__cpp_implicit_move": 202207,
-    "__cpp_inheriting_constructors": 201511,
-    "__cpp_init_captures": 201803,
-    "__cpp_initializer_lists": 200806,
-    "__cpp_inline_variables": 201606,
-    "__cpp_lambdas": 200907,
-    "__cpp_modules": 201907,
-    "__cpp_multidimensional_subscript": 202211,
-    "__cpp_named_character_escapes": 202207,
-    "__cpp_namespace_attributes": 201411,
-    "__cpp_noexcept_function_type": 201510,
-    "__cpp_nontype_template_args": 201911,
-    "__cpp_nontype_template_parameter_auto": 201606,
-    "__cpp_nsdmi": 200809,
-    "__cpp_pack_indexing": 202311,
-    "__cpp_placeholder_variables": 202306,
-    "__cpp_pp_embed": 202502,
-    "__cpp_range_based_for": 202211,
-    "__cpp_raw_strings": 200710,
-    "__cpp_ref_qualifiers": 200710,
-    "__cpp_return_type_deduction": 201304,
-    "__cpp_rvalue_references": 200610,
-    "__cpp_size_t_suffix": 202011,
-    "__cpp_sized_deallocation": 201309,
-    "__cpp_static_assert": 202306,
-    "__cpp_static_call_operator": 202207,
-    "__cpp_structured_bindings": 202411,
-    "__cpp_template_parameters": 202502,
-    "__cpp_template_template_args": 201611,
-    "__cpp_threadsafe_static_init": 200806,
-    "__cpp_trivial_union": 202603,
-    "__cpp_unicode_characters": 200704,
-    "__cpp_unicode_literals": 200710,
-    "__cpp_user_defined_literals": 200809,
-    "__cpp_using_enum": 201907,
-    "__cpp_variable_templates": 201304,
-    "__cpp_variadic_friend": 202403,
-    "__cpp_variadic_templates": 200704,
-    "__cpp_variadic_using": 201611,
-})
-
-
 
 
 
@@ -281,9 +138,9 @@ FEATURE_TEST_MACROS: _cabc.Mapping[str, int] = types.MappingProxyType({
 
 
 def _preprocess(root_file_index: int, root_source: Source, app: Application,
-                config: Config) -> _cabc.Iterator[_ct.Token]:
+                config: _cc.Config) -> _cabc.Iterator[_ct.Token]:
     date = config.date or datetime.datetime.now(datetime.UTC)
-    macro_registry: dict[str, Macro] = {}
+    macro_registry: dict[str, _Macro] = {}
     builtin_macros: set[str] = set()
     include_stack: list[_IncludeStackEntry] = []
     invoc_stack: list[_InvocStackEntry] = []
@@ -314,7 +171,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             arg_delims.append(_ArgDelim(begin, end, closing_token.pos))
             return end
 
-        def get_arg(begin: int, end: int) -> MacroArg:
+        def get_arg(begin: int, end: int) -> _cc.MacroArg:
             assert begin <= end <= len(arg_delims)
             assert end > 0
             closing_delim = arg_delims[end - 1]
@@ -328,7 +185,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 arg_tokens = tokens[i:j]
             else:
                 arg_tokens = []
-            return MacroArg(arg_tokens, closing_delim.pos)
+            return _cc.MacroArg(arg_tokens, closing_delim.pos)
 
         token = next_token()
         while True:
@@ -353,9 +210,9 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             if signature.params is None:
                 # Object-like macro
                 match macro:
-                    case PredefinedMacro():
+                    case _cc.PredefinedMacro():
                         replacement = macro.func(invoc_pos, arguments=None, va_args=None)
-                    case RegularMacro():
+                    case _RegularMacro():
                         replacement = expand_replacement(signature, macro.replacement, arguments=None, va_args=None)
                     case _:
                         typing.assert_never(macro)
@@ -378,7 +235,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     continue
                 break
             if not found_lparen:
-                if isinstance(macro, PredefinedMacro) and macro.require_paren:
+                if isinstance(macro, _cc.PredefinedMacro) and macro.require_paren:
                     error(token.pos, "Expected opening parenthesis after `%s`", name)
                     error_occurred.value = True
                 yield from tokens
@@ -445,9 +302,9 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             if is_variadic:
                 va_args = get_arg(n, len(arg_delims))
             match macro:
-                case PredefinedMacro():
+                case _cc.PredefinedMacro():
                     replacement = macro.func(invoc_pos, arguments, va_args)
-                case RegularMacro():
+                case _RegularMacro():
                     replacement = expand_replacement(signature, macro.replacement, arguments, va_args)
                 case _:
                     typing.assert_never(macro)
@@ -468,7 +325,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         active_set.remove(entry.macro_name)
 
     def expand_replacement(signature: _cd.MacroSignature, replacement: tuple[_cd.ReplaceElem, ...],
-                           arguments: list[MacroArg] | None, va_args: MacroArg | None) -> list[_ct.Token] | None:
+                           arguments: list[_cc.MacroArg] | None,
+                           va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
         assert (signature.params is not None) == (arguments is not None)
         assert (signature.params is not None and signature.is_variadic) == (va_args is not None)
 
@@ -530,8 +388,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 case _cd.VaArgs():
                     return expand_arg(None, is_fuse_context)
                 case _cd.VaOpt() as va_opt:
-                    assert va_args
-                    if va_args.tokens:
+                    expanded = expand_arg(None, is_fuse_context=False)
+                    if any(t.type_ not in _ct.SPACE for t in expanded):
                         return expand(va_opt.elements)
                     return []
                 case _cd.StringifyOperation() as op:
@@ -541,9 +399,21 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                         case _cd.VaArgs():
                             return [stringify_arg(None, op.pos)]
                         case _cd.VaOpt() as va_opt:
-                            assert va_args
-                            if va_args.tokens:
+                            expanded = expand_arg(None, is_fuse_context=False)
+                            if any(t.type_ not in _ct.SPACE for t in expanded):
                                 tokens = expand(va_opt.elements)
+                                # Align with GCC, Clang, and MSVC, which all trim off
+                                # leading and trailing whitespace from the expanded result
+                                i = 0
+                                j = len(tokens)
+                                while i < j:
+                                    if tokens[i].type_ in _ct.SPACE:
+                                        i += 1
+                                        continue
+                                    while i + 1 < j and tokens[j-1].type_ in _ct.SPACE:
+                                        j -= 1
+                                    break
+                                tokens = tokens[i:j]
                             else:
                                 tokens = []
                             return [stringify(tokens, op.pos)]
@@ -676,7 +546,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         if result is None:
             return
         directive_type, remaining_tokens = result
-        macro: Macro | None
+        macro: _Macro | None
         match directive_type:
             case _cd.DirectiveType.NULL:
                 return
@@ -732,7 +602,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 existing = macro_registry.get(name)
                 if existing:
                     # Identical redefinition is a no-op
-                    same = (isinstance(existing, RegularMacro) and
+                    same = (isinstance(existing, _RegularMacro) and
                             _same_macro_signature(existing.signature, signature) and
                             _same_replacement_list(existing.replacement, define_directive.replacement))
                     if same:
@@ -744,7 +614,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 if name in builtin_macros:
                     error(pos, "Cannot define built-in macro `%s`", name)
                     return
-                macro = RegularMacro(signature, define_directive.replacement, define_directive.pos)
+                macro = _RegularMacro(signature, define_directive.replacement, define_directive.pos)
                 macro_registry[name] = macro
                 return
             case _cd.DirectiveType.UNDEF:
@@ -808,28 +678,28 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             ...
 
     class FunctionlikeFunction(typing.Protocol):
-        def __call__(self, invoc_pos: _ct.Position, arg: MacroArg) -> list[_ct.Token] | None:
+        def __call__(self, invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
             ...
 
     def add_objectlike_macro(name: str, func: ObjectlikeFunction | None) -> None:
         if func is not None:
             signature = _cd.MacroSignature(name, params=None, is_variadic=False)
             require_paren = False
-            def func_2(invoc_pos: _ct.Position, arguments: list[MacroArg] | None,
-                       va_args: MacroArg | None) -> list[_ct.Token] | None:
+            def func_2(invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
+                       va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
                 return func(invoc_pos)
-            macro_registry[name] = PredefinedMacro(signature, require_paren, func_2)
+            macro_registry[name] = _cc.PredefinedMacro(signature, require_paren, func_2)
         builtin_macros.add(name)
 
     def add_functionlike_macro(name: str, func: FunctionlikeFunction | None) -> None:
         if func is not None:
             signature = _cd.MacroSignature(name, params=("_",), is_variadic=False)
             require_paren = True
-            def func_2(invoc_pos: _ct.Position, arguments: list[MacroArg] | None,
-                       va_args: MacroArg | None) -> list[_ct.Token] | None:
+            def func_2(invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
+                       va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
                 assert arguments is not None
                 return func(invoc_pos, arguments[0])
-            macro_registry[name] = PredefinedMacro(signature, require_paren, func_2)
+            macro_registry[name] = _cc.PredefinedMacro(signature, require_paren, func_2)
         builtin_macros.add(name)
 
     def date_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
@@ -871,7 +741,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         token = _ct.Token(_ct.TokenType.NUMBER, text, invoc_pos, synthetic=True)
         return [token]
 
-    def pragma_func(invoc_pos: _ct.Position, arg: MacroArg) -> list[_ct.Token] | None:
+    def pragma_func(invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
         if len(arg.tokens) != 1 or arg.tokens[0].type_ is not _ct.TokenType.STRING_LIT:
             pos = arg.tokens[0].pos if arg.tokens else arg.end_pos
             error(pos, "Invalid argument in _Pragma() invocation: Must be a single string literal")
@@ -948,7 +818,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     add_objectlike_macro("__STDCPP_BFLOAT16_T__", make_number_func("1") if config.stdcpp_bfloat16_t else None)
     add_functionlike_macro("_Pragma", pragma_func)
 
-    for name in FEATURE_TEST_MACROS:
+    for name in _cc.FEATURE_TEST_MACROS:
         value = config.feature_test_macros.get(name)
         add_objectlike_macro(name, make_number_func("%sL" % value) if value is not None else None)
 
@@ -975,6 +845,14 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             entry.source.input_.close()
 
 
+type _Macro = _cc.PredefinedMacro | _RegularMacro
+
+@dataclasses.dataclass(slots=True, frozen=True)
+class _RegularMacro(_cc.MacroBase):
+    replacement:    tuple[_cd.ReplaceElem, ...]
+    definition_pos: _ct.Position
+
+
 @dataclasses.dataclass(slots=True, frozen=True)
 class _IncludeStackEntry:
     file_index:       int
@@ -999,7 +877,7 @@ class _ArgDelim:
 
 @dataclasses.dataclass(slots=True)
 class _ArgSlot:
-    arg:         MacroArg
+    arg:         _cc.MacroArg
     expanded:    list[_ct.Token] | None = None
     stringified: _ct.Token | None       = None
 

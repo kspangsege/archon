@@ -23,4 +23,5 @@ from __future__ import annotations
 from ._tokenize import *
 from ._unpack import *
 from ._directive import *
+from ._config import *
 from ._preprocess import *

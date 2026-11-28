@@ -143,6 +143,7 @@ class TokenType(enum.Enum):
     RPAREN             = enum.auto()  # `)`
     LBRACK_COLON       = enum.auto()  # `[:`
     COLON_RBRACK       = enum.auto()  # `:]`
+    REFLECT            = enum.auto()  # `^^`
     HASH               = enum.auto()  # `#` or `%:`
     HASH_HASH          = enum.auto()  # `##` or `%:%:`
     COMMA              = enum.auto()  # `,`
@@ -1085,6 +1086,7 @@ _PUNCTUATION_TYPE_MAP = {
     ")": TokenType.RPAREN,
     "[:": TokenType.LBRACK_COLON,
     ":]": TokenType.COLON_RBRACK,
+    "^^": TokenType.REFLECT,
     "#": TokenType.HASH, "%:": TokenType.HASH,
     "##": TokenType.HASH_HASH, "%:%:": TokenType.HASH_HASH,
     ",": TokenType.COMMA,
@@ -1215,13 +1217,23 @@ _HEX_DIGIT_CHARS = "0123456789ABCDEFabcdef"
 
 
 def _resolve_character_name(name: str) -> str | None:
+    if name != name.upper():
+        return None
     try:
+        # Note: `unicodedata.lookup()` accepts all 5 alias categories from `NameAliases.txt`
+        # (including "abbreviation" and "figment"), matching P3733R1 / C++29 DR rather than
+        # N5050. This means that abbreviation names such as `NBSP` and figment names such as
+        # `HIGH OCTET PRESET` are accepted despite C++26 saying that they should not be.
+        #
+        # Note: `unicodedata.lookup()` supports named sequences (`NamedSequences.txt`) such
+        # as `KHMER VOWEL SIGN AAM`. C++26 does not (since C++23 proposal P2071), so we need
+        # to explicitly reject them.
+        #
         string = unicodedata.lookup(name)
-        # `unicodedata.lookup()` supports named sequences (`NamedSequences.txt`) such as
-        # `KHMER VOWEL SIGN AAM`. C++26 does not (since C++23 proposal P2071), so we need to
-        # explicitly reject them.
         if len(string) == 1:
             return string
     except KeyError:
+        pass
+    except UnicodeEncodeError:
         pass
     return None

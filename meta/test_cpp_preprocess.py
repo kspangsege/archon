@@ -846,6 +846,32 @@ def test_CppPreprocess_Tokenize_Punctuation(context: _t.Context) -> None:
         (_cp.TokenType.COLON_RBRACK, ":]", 1, 11, ()),
     ], 1, 13)
 
+    # Reflection operator (`^^`)
+    _check_tokenize(context, "[:^^int:]", [
+        (_cp.TokenType.LBRACK_COLON, "[:", 1, 0, ()),
+        (_cp.TokenType.REFLECT, "^^", 1, 2, ()),
+        (_cp.TokenType.IDENTIFIER, "int", 1, 4, ()),
+        (_cp.TokenType.COLON_RBRACK, ":]", 1, 7, ()),
+    ], 1, 9)
+    _check_tokenize(context, "^^::ns::foo", [
+        (_cp.TokenType.REFLECT, "^^", 1, 0, ()),
+        (_cp.TokenType.COLON_COLON, "::", 1, 2, ()),
+        (_cp.TokenType.IDENTIFIER, "ns", 1, 4, ()),
+        (_cp.TokenType.COLON_COLON, "::", 1, 6, ()),
+        (_cp.TokenType.IDENTIFIER, "foo", 1, 8, ()),
+    ], 1, 11)
+    _check_tokenize(context, "^^^ ^^= ^= ^", [
+        (_cp.TokenType.REFLECT, "^^", 1, 0, ()),
+        (_cp.TokenType.BITWISE_XOR, "^", 1, 2, ()),
+        (_cp.TokenType.WHITESPACE, " ", 1, 3, ()),
+        (_cp.TokenType.REFLECT, "^^", 1, 4, ()),
+        (_cp.TokenType.ASSIGN, "=", 1, 6, ()),
+        (_cp.TokenType.WHITESPACE, " ", 1, 7, ()),
+        (_cp.TokenType.XOR_ASSIGN, "^=", 1, 8, ()),
+        (_cp.TokenType.WHITESPACE, " ", 1, 10, ()),
+        (_cp.TokenType.BITWISE_XOR, "^", 1, 11, ()),
+    ], 1, 12)
+
     # Line splicing
     _check_tokenize(context, "+\\\n+", [
         (_cp.TokenType.INCREMENT, "++", 1, 0, ()),
@@ -854,6 +880,9 @@ def test_CppPreprocess_Tokenize_Punctuation(context: _t.Context) -> None:
         (_cp.TokenType.LESS, "<", 1, 0, ()),
         (_cp.TokenType.COLON_COLON, "::", 2, 0, ()),
     ], 2, 2)
+    _check_tokenize(context, "^\\\n^", [
+        (_cp.TokenType.REFLECT, "^^", 1, 0, ()),
+    ], 2, 1)
 
 
 def test_CppPreprocess_Tokenize_UniversalCharacterNames(context: _t.Context) -> None:
@@ -1476,6 +1505,59 @@ def test_CppPreprocess_Preprocess_MacroExpansion_TokenFusion(context: _t.Context
         (_cp.TokenType.IDENTIFIER, "ABC", path, 1, 12, (), True),
         (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
     ], 3, 0)
+
+
+def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> None:
+    path = "test-1.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(...) __VA_OPT__(click)
+      M(1)
+    """), [
+        (_cp.TokenType.IDENTIFIER, "click", path, 1, 26, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 4, (), False),
+    ], 3, 0)
+    path = "test-2.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define EMPTY
+      #define M(...) __VA_OPT__(click)
+      M(EMPTY)
+    """), [
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 8, (), False),
+    ], 4, 0)
+    path = "test-3.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define EMPTY
+      #define M(...) __VA_OPT__(click)
+      M(EMPTY EMPTY)
+    """), [
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 14, (), False),
+    ], 4, 0)
+    path = "test-4.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define EMPTY
+      #define M(...) __VA_OPT__(click)
+      M(EMPTY, EMPTY)
+    """), [
+        (_cp.TokenType.IDENTIFIER, "click", path, 2, 26, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 15, (), False),
+    ], 4, 0)
+    path = "test-5.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(...) #__VA_OPT__(click)
+      M(1)
+    """), [
+        (_cp.TokenType.STRING_LIT, '"click"', path, 1, 15, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 4, (), False),
+    ], 3, 0)
+    path = "test-6.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define EMPTY
+      #define M(...) #__VA_OPT__(click)
+      M(EMPTY)
+    """), [
+        (_cp.TokenType.STRING_LIT, '""', path, 2, 15, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 8, (), False),
+    ], 4, 0)
 
 
 def test_CppPreprocess_Preprocess_MacroExpansion_PredefinedMacros(context: _t.Context) -> None:
