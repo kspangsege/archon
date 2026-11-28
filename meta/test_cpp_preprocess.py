@@ -1518,28 +1518,28 @@ def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> N
     ], 3, 0)
     path = "test-2.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define EMPTY
+      #define E
       #define M(...) __VA_OPT__(click)
-      M(EMPTY)
+      M(E)
     """), [
-        (_cp.TokenType.NEWLINE, "\n", path, 3, 8, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 4, (), False),
     ], 4, 0)
     path = "test-3.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define EMPTY
+      #define E
       #define M(...) __VA_OPT__(click)
-      M(EMPTY EMPTY)
+      M(E E)
     """), [
-        (_cp.TokenType.NEWLINE, "\n", path, 3, 14, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 6, (), False),
     ], 4, 0)
     path = "test-4.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define EMPTY
+      #define E
       #define M(...) __VA_OPT__(click)
-      M(EMPTY, EMPTY)
+      M(E, E)
     """), [
         (_cp.TokenType.IDENTIFIER, "click", path, 2, 26, (), False),
-        (_cp.TokenType.NEWLINE, "\n", path, 3, 15, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 7, (), False),
     ], 4, 0)
     path = "test-5.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
@@ -1551,12 +1551,74 @@ def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> N
     ], 3, 0)
     path = "test-6.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define EMPTY
+      #define E
       #define M(...) #__VA_OPT__(click)
-      M(EMPTY)
+      M(E)
     """), [
         (_cp.TokenType.STRING_LIT, '""', path, 2, 15, (), True),
-        (_cp.TokenType.NEWLINE, "\n", path, 3, 8, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 4, (), False),
+    ], 4, 0)
+
+    # Leading and trailing whitespace in the `__VA_OPT__` argument is preserved
+    path = "test-7.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(...) __VA_OPT__( click )
+      M(1)
+    """), [
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 26, (), False),
+        (_cp.TokenType.IDENTIFIER, "click", path, 1, 27, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 32, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 4, (), False),
+    ], 3, 0)
+    path = "test-8.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(x, ...) __VA_OPT__( x click x )
+      M(, 1)
+    """), [
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 29, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 31, (), False),
+        (_cp.TokenType.IDENTIFIER, "click", path, 1, 32, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 37, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 1, 39, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 6, (), False),
+    ], 3, 0)
+    path = "test-9.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define E
+      #define M(...) __VA_OPT__( E click E )
+      M(1)
+    """), [
+        (_cp.TokenType.WHITESPACE, " ", path, 2, 26, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 2, 28, (), False),
+        (_cp.TokenType.IDENTIFIER, "click", path, 2, 29, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 2, 34, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 2, 36, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 4, (), False),
+    ], 4, 0)
+    path = "test-10.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(...) #__VA_OPT__(  click  )
+      M(1)
+    """), [
+        (_cp.TokenType.STRING_LIT, '" click "', path, 1, 15, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 4, (), False),
+    ], 3, 0)
+    path = "test-11.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M(x, ...) #__VA_OPT__(  x  click  x  )
+      M(, 1)
+    """), [
+        (_cp.TokenType.STRING_LIT, '" click "', path, 1, 18, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 6, (), False),
+    ], 3, 0)
+    path = "test-12.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define E
+      #define M(...) #__VA_OPT__(  E  click  E  )
+      M(1)
+    """), [
+        (_cp.TokenType.STRING_LIT, '" E click E "', path, 2, 15, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 4, (), False),
     ], 4, 0)
 
 

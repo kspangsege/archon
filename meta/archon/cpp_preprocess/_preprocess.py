@@ -388,10 +388,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 case _cd.VaArgs():
                     return expand_arg(None, is_fuse_context)
                 case _cd.VaOpt() as va_opt:
-                    expanded = expand_arg(None, is_fuse_context=False)
-                    if any(t.type_ not in _ct.SPACE for t in expanded):
-                        return expand(va_opt.elements)
-                    return []
+                    return expand_va_opt(va_opt)
                 case _cd.StringifyOperation() as op:
                     match op.operand:
                         case _cd.ParamRef() as ref:
@@ -399,26 +396,16 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                         case _cd.VaArgs():
                             return [stringify_arg(None, op.pos)]
                         case _cd.VaOpt() as va_opt:
-                            expanded = expand_arg(None, is_fuse_context=False)
-                            if any(t.type_ not in _ct.SPACE for t in expanded):
-                                tokens = expand(va_opt.elements)
-                                # Align with GCC, Clang, and MSVC, which all trim off
-                                # leading and trailing whitespace from the expanded result
-                                i = 0
-                                j = len(tokens)
-                                while i < j:
-                                    if tokens[i].type_ in _ct.SPACE:
-                                        i += 1
-                                        continue
-                                    while i + 1 < j and tokens[j-1].type_ in _ct.SPACE:
-                                        j -= 1
-                                    break
-                                tokens = tokens[i:j]
-                            else:
-                                tokens = []
+                            tokens = expand_va_opt(va_opt)
                             return [stringify(tokens, op.pos)]
                     typing.assert_never(op.operand)
             typing.assert_never(prim)
+
+        def expand_va_opt(va_opt: _cd.VaOpt) -> list[_ct.Token]:
+            expanded = expand_arg(None, is_fuse_context=False)
+            if all(t.type_ in _ct.SPACE for t in expanded):
+                return []
+            return expand(va_opt.elements)
 
         def expand_arg(param_index: int | None, is_fuse_context: bool) -> _cabc.Sequence[_ct.Token]:
             slot = get_arg_slot(param_index)
