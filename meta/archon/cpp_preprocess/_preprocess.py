@@ -397,7 +397,13 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                             return [stringify_arg(None, op.pos)]
                         case _cd.VaOpt() as va_opt:
                             tokens = expand_va_opt(va_opt)
-                            return [stringify(tokens, op.pos)]
+                            i = 0
+                            j = len(tokens)
+                            while i < j and tokens[i].type_ in _ct.SPACE:
+                                i += 1
+                            while i < j and tokens[j - 1].type_ in _ct.SPACE:
+                                j -= 1
+                            return [stringify(tokens[i:j], op.pos)]
                     typing.assert_never(op.operand)
             typing.assert_never(prim)
 
@@ -454,6 +460,14 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             return None
         return result
 
+    # Passed token sequence must have no leading or trailing whitespace: C++26 requires that
+    # the stringification operation removes leading and trailing whitespace. In every case
+    # other than `#__VA_OPT(...)`, there is nothing to do, because regular arguments,
+    # including `__VA_ARGS__`, have already been stripped of leading and trailing
+    # whitespace. The solution is therefore to specifically remove leading and trailing
+    # whitespace when performing stringification in the context of
+    # `__VA_OPT__()`. Therefore, the caller must ensure absence of leading and trailing
+    # whitespace.
     def stringify(tokens: list[_ct.Token], operator_pos: _ct.Position) -> _ct.Token:
         parts: list[str] = []
         pending_space = False

@@ -34,9 +34,10 @@ import archon.command_line_interface as _cli
 import archon.cpp_preprocess as _cp
 
 
-no_serialize = _b.Wrap(False)
-log_level    = _b.Wrap(_l.LogLevel.INFO)
-help_        = _b.Wrap(False)
+no_serialize   = _b.Wrap(False)
+preserve_space = _b.Wrap(False)
+log_level      = _b.Wrap(_l.LogLevel.INFO)
+help_          = _b.Wrap(False)
 
 include_path: list[pathlib.Path] = []
 
@@ -45,6 +46,7 @@ def append_include_path_entry(path: pathlib.Path) -> None:
 
 spec = _cli.Spec()
 spec.opt(["-n", "--no-serialize"], _cli.Raise(no_serialize))
+spec.opt(["-p", "--preserve-space"], _cli.Raise(preserve_space))
 spec.opt(["-I", "--search"], _cli.CallWithArg(pathlib.Path, append_include_path_entry))
 spec.opt(["-l", "--log-level"], _cli.AssignWithArg(_l.parse_log_level, log_level))
 spec.opt(["-h", "--help"], _cli.ShortCircuit(help_))
@@ -189,14 +191,27 @@ try:
                 string = "".join([p for p in parts])
                 sys.stdout.write(string)
                 parts.clear()
+            need_space = False
             for token in tokens_iter:
                 if token.type_ is _cp.TokenType.END_OF_INPUT:
+                    if need_space:
+                        parts.append(" ")
                     if parts:
                         flush()
                     break
-                parts.append(token.reconstruct())
                 if token.type_ is _cp.TokenType.NEWLINE:
+                    parts.append(token.reconstruct())
                     flush()
+                    need_space = False
+                    continue
+                if not preserve_space.value:
+                    if token.type_ in _cp.SPACE:
+                        need_space = True
+                        continue
+                    if need_space:
+                        parts.append(" ")
+                        need_space = False
+                parts.append(token.reconstruct())
         if app.error:
             sys.exit(1)
 except OSError as e:
