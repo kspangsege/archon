@@ -1487,26 +1487,6 @@ def test_CppPreprocess_Preprocess_MacroExpansion_Empty(context: _t.Context) -> N
     ], 4, 0)
 
 
-def test_CppPreprocess_Preprocess_MacroExpansion_TokenFusion(context: _t.Context) -> None:
-    # Correct position
-    path = "test-1.cpp"
-    _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define M A ## B
-      M
-    """), [
-        (_cp.TokenType.IDENTIFIER, "AB", path, 1, 12, (), True),
-        (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
-    ], 3, 0)
-    path = "test-2.cpp"
-    _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define M A ## B ## C
-      M
-    """), [
-        (_cp.TokenType.IDENTIFIER, "ABC", path, 1, 12, (), True),
-        (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
-    ], 3, 0)
-
-
 def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> None:
     path = "test-1.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
@@ -1620,6 +1600,41 @@ def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> N
         (_cp.TokenType.STRING_LIT, '"E click E"', path, 2, 15, (), True),
         (_cp.TokenType.NEWLINE, "\n", path, 3, 4, (), False),
     ], 4, 0)
+
+
+def test_CppPreprocess_Preprocess_MacroExpansion_TokenFusion(context: _t.Context) -> None:
+    # Correct position
+    path = "test-1.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M A ## B
+      M
+    """), [
+        (_cp.TokenType.IDENTIFIER, "AB", path, 1, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
+    ], 3, 0)
+    path = "test-2.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define M A ## B ## C
+      M
+    """), [
+        (_cp.TokenType.IDENTIFIER, "ABC", path, 1, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
+    ], 3, 0)
+
+    # Leading and trailing whitespace is trimmed from `__VA_OPT__()` argument when
+    # `__VA_OPT__()` occurs as an argument of token fusion
+    path = "test-3.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define F(a, ...) a ## __VA_OPT__( b )
+      #define G(c, ...) __VA_OPT__( c ) ## d
+      F(1, 2)
+      G(3, 4)
+    """), [
+        (_cp.TokenType.NUMBER, "1b", path, 1, 20, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 7, (), False),
+        (_cp.TokenType.NUMBER, "3d", path, 2, 34, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 4, 7, (), False),
+    ], 5, 0)
 
 
 def test_CppPreprocess_Preprocess_MacroExpansion_PredefinedMacros(context: _t.Context) -> None:
