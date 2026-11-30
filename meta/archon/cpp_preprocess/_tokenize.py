@@ -471,7 +471,11 @@ class Tokenizer:
         if ch in _STRAY_CHARS:
             text = self._commit()
             return Token(TokenType.STRAY_CHAR, text, pos)
-        self._error_handler(pos, "Invalid character: %s", unicodedata.name(ch))
+        try:
+            string = unicodedata.name(ch)
+        except ValueError:
+            string = "U+%04X" % ord(ch)
+        self._error_handler(pos, "Invalid character: %s", string)
         text = self._commit()
         return Token(TokenType.BAD_CHAR, text, pos)
 
