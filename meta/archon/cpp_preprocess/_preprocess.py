@@ -46,6 +46,24 @@ import archon.cpp_preprocess._config as _cc
 # The preprocessor operates in a streaming fashion, meaning that it starts generating tokens
 # before having seen the end of input.
 #
+# Note: Since there is no final C++26 standard yet, the implementation is currently
+# attempting to align with draft N5050
+# (https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5050.pdf).
+#
+# Below is the list of places where the implementation of the preprocessor intentionally
+# deviates from N5050:
+#
+#  * Character name lookup for UCN escape sequences on the form `\N{...}` accepts all 5
+#    categories defined for `NameAliases.txt` (`correction`, `control`, `alternate`,
+#    `figment`, and `abbreviation`). C++26 requires rejection of `abbreviation` and
+#    `figment`.
+#
+#  * C++26 requires use of Unicode 15.1 or later for resolution of UCNs. The preprocessor
+#    implementation uses the built-in Python library, `unicodedata`, to resolve UCNs. Using
+#    a Python version of 3.13 or later ensures that the Unicode version is sufficiently
+#    new. Despite this, the preprocessor is designed to work with Python 3.12 with the
+#    caveat that the Unicode version will then be 15 and not 15.1 as required by C++26.
+#
 def preprocess(root_file_index: int, root_source: Source, app: Application,
                config: _cc.Config | None = None) -> _cabc.Iterator[_ct.Token]:
     return _preprocess(root_file_index, root_source, app, config or _cc.Config())

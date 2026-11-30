@@ -282,6 +282,10 @@ class ReplacementMap:
 # (`position_tracker.current`) always points to the end of the last returned token, i.e., to
 # the position immediately following the last character of the last returned token.
 #
+# Note: Since there is no final C++26 standard yet, the tokenizer implementation is
+# currently attempting to align with draft N5050. See `._preprocess.preprocess()` for
+# details.
+#
 class Tokenizer:
     def __init__(self, input_: typing.TextIO, file_index: int, position_tracker: _tp.TextPosTracker,
                  error_handler: ErrorHandler, ensure_final_newline: bool = False) -> None:
@@ -1225,7 +1229,7 @@ def _resolve_character_name(name: str) -> str | None:
         return None
     try:
         # Note: `unicodedata.lookup()` accepts all 5 alias categories from `NameAliases.txt`
-        # (including "abbreviation" and "figment"), matching P3733R1 / C++29 DR rather than
+        # (including `abbreviation` and `figment`), matching P3733R1 / C++29 DR rather than
         # N5050. This means that abbreviation names such as `NBSP` and figment names such as
         # `HIGH OCTET PRESET` are accepted despite C++26 saying that they should not be.
         #
