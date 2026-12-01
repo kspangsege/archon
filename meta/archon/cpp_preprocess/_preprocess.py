@@ -81,10 +81,8 @@ class Application(abc.ABC):
     def open_file(self, file_index: int) -> Source:
         ...
 
-    # Called with the tokens of the pragma directive minus the leading `#pragma` and minus
-    # any minus whitespace that follows immediately after `#pragma`. Since trailing
-    # whitespace is not considered part of a directive, the passed token sequence will
-    # neither have have leading nor trailing whitespace.
+    # Called with the tokens of the pragma directive minus the `#pragma` part and any
+    # whitespace that follows it, and minus any trailing whitespace.
     #
     @abc.abstractmethod
     def handle_pragma(self, tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position, /) -> None:
@@ -287,9 +285,9 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     break
                 tokens.append(token)
                 continue
+            in_argument = False
             if paren_level > 0:
                 continue
-            in_argument = False
 
             n = len(signature.params)
             if len(arg_delims) < n:
@@ -566,7 +564,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 tokens.append(token_2)
 
     def directive_handler(tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position,
-                          end_of_inut: bool) -> None:
+                          end_of_input: bool) -> None:
         if in_argument:
             error(pos, "Preprocessing directive inside macro argument is not allowed")
             return
@@ -614,7 +612,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 text_pos_tracker = source.position_tracker.text_pos_tracker
                 # If the include directive is terminated by a newline token, the last line
                 # of the included file should also be terminated by a newline token
-                ensure_final_newline = not end_of_inut
+                ensure_final_newline = not end_of_input
                 tokenizer = _ct.Tokenizer(source.input_, file_index, text_pos_tracker, error,
                                           ensure_final_newline=ensure_final_newline)
                 directive_filter = _cd.DirectiveFilter(tokenizer, directive_handler)
@@ -627,6 +625,9 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     return
                 signature = define_directive.signature
                 name = signature.name
+                if name in builtin_macros:
+                    error(pos, "Cannot define built-in macro `%s`", name)
+                    return
                 existing = macro_registry.get(name)
                 if existing:
                     # Identical redefinition is a no-op
@@ -639,9 +640,6 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     # FIXME: Consider logging separate message ("note" level) pointing to
                     # position of preexisting definition    
                     return
-                if name in builtin_macros:
-                    error(pos, "Cannot define built-in macro `%s`", name)
-                    return
                 macro = _RegularMacro(signature, define_directive.replacement, define_directive.pos)
                 macro_registry[name] = macro
                 return
@@ -649,12 +647,12 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 undef_directive = _cd.parse_undef_directive(remaining_tokens, pos, end_pos, error)
                 if undef_directive is None:
                     return
-                macro = macro_registry.get(undef_directive.name)
-                if macro is None:
-                    return  # No-op
                 if undef_directive.name in builtin_macros:
                     error(pos, "Cannot undefine built-in macro `%s`", undef_directive.name)
                     return
+                macro = macro_registry.get(undef_directive.name)
+                if macro is None:
+                    return  # No-op
                 del macro_registry[undef_directive.name]
                 return
             case _cd.DirectiveType.LINE:
@@ -668,7 +666,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 # the directive been terminated by a newline token that was the last token
                 # in the file, the directive would still have applied to the "end of input"
                 # token.
-                if end_of_inut:
+                if end_of_input:
                     return
                 # Since the directive is terminated by a newline token, the current line
                 # index of the position tracker is the index of the first physical line that
@@ -770,11 +768,20 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         return [token]
 
     def pragma_func(invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
-        if len(arg.tokens) != 1 or arg.tokens[0].type_ is not _ct.TokenType.STRING_LIT:
-            pos = arg.tokens[0].pos if arg.tokens else arg.end_pos
+        expanded = macro_expand(arg.tokens, arg.end_pos)
+        if expanded is None:
+            return None
+        i = 0
+        j = len(expanded)
+        while i < j and expanded[i].type_ in _ct.SPACE:
+            i += 1
+        while i < j and expanded[j - 1].type_ in _ct.SPACE:
+            j -= 1
+        if j - i != 1 or expanded[i].type_ is not _ct.TokenType.STRING_LIT:
+            pos = expanded[i].pos if i < j else arg.end_pos
             error(pos, "Invalid argument in _Pragma() invocation: Must be a single string literal")
             return None
-        token = arg.tokens[0]
+        token = expanded[i]
         text = token.text
         # Since a string literal cannot have resolved UCNs before the closing quotation
         # mark, `text` and `token.reconstruct()` are equal at least up until the closing
@@ -807,12 +814,17 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             i = k + 2
         pos_mapped_string = builder.finalize_and_get()
         offset_map = pos_mapped_string.pos_map if not token.synthetic else None
-        synthesized_tokens = synthesize_tokens(pos_mapped_string.string, token.pos, offset_map,
-                                               generate_error_messages=True)
-        if synthesized_tokens is None:
+        tokens = synthesize_tokens(pos_mapped_string.string, token.pos, offset_map, generate_error_messages=True)
+        if tokens is None:
             return None
         end_pos = token.subpos(j)
-        app.handle_pragma(synthesized_tokens, invoc_pos, end_pos)
+        i = 0
+        j = len(tokens)
+        while i < j and tokens[i].type_ in _ct.SPACE:
+            i += 1
+        while i < j and tokens[j - 1].type_ in _ct.SPACE:
+            j -= 1
+        app.handle_pragma(tokens[i:j], invoc_pos, end_pos)
         return []
 
     def make_number_func(text: str) -> ObjectlikeFunction:
