@@ -1704,6 +1704,27 @@ def test_CppPreprocess_Preprocess_MacroExpansion_PredefinedMacros(context: _t.Co
     ], 13, 0)
     path = "test-3.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define A() __LINE__
+      #define B A
+      #define C B
+      C
+      (
+      )
+    """), [
+        (_cp.TokenType.NUMBER, "4", path, 1, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 6, 1, (), False),
+    ], 7, 0)
+    path = "test-4.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define F(x) x
+      #define M F(__LINE__)
+      M
+    """), [
+        (_cp.TokenType.NUMBER, "3", path, 2, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 3, 1, (), False),
+    ], 4, 0)
+    path = "test-5.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
       #define L __LINE__
       #define F(x) x + __LINE__
       F(
