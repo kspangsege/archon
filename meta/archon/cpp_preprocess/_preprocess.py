@@ -256,7 +256,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 break
             if not found_lparen:
                 if isinstance(macro, _cc.PredefinedMacro) and macro.require_paren:
-                    error(token.pos, "Expected opening parenthesis after `%s`", name)
+                    error(invoc_pos, "Expected opening parenthesis after `%s`", name)
                     error_occurred.value = True
                 yield from tokens
                 continue
