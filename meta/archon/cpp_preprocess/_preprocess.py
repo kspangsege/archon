@@ -162,10 +162,9 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     invoc_stack: list[_InvocStackEntry] = []
     active_set: set[str] = set()
     in_argument = False
-    root_invoc_pos: _ct.Position | None = None  # Position of latest outer-most macro invocation
 
     def process(tokens_iter: typing.Iterator[_ct.Token], error_occurred: _b.Wrap[bool]) -> _cabc.Iterator[_ct.Token]:
-        nonlocal in_argument, root_invoc_pos
+        nonlocal in_argument
 
         base_level = len(invoc_stack)
         def next_token() -> _ct.Token:
@@ -204,6 +203,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 arg_tokens = []
             return _cc.MacroArg(arg_tokens, closing_delim.pos)
 
+        root_invoc_pos: _ct.Position | None = None  # Position of latest outer-most macro invocation
         token = next_token()
         while True:
             if token.type_ is not _ct.TokenType.IDENTIFIER:
@@ -223,14 +223,15 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 token = next_token()
                 continue
             invoc_pos = token.pos
-            if not invoc_stack:
+            if len(invoc_stack) == base_level:
                 root_invoc_pos = invoc_pos
             signature = macro.signature
             if signature.params is None:
                 # Object-like macro
                 match macro:
                     case _cc.PredefinedMacro():
-                        replacement = macro.func(invoc_pos, arguments=None, va_args=None)
+                        assert root_invoc_pos is not None
+                        replacement = macro.func(invoc_pos, root_invoc_pos, arguments=None, va_args=None)
                     case _RegularMacro():
                         replacement = expand_replacement(signature, macro.replacement, arguments=None, va_args=None)
                     case _:
@@ -322,7 +323,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 va_args = get_arg(n, len(arg_delims))
             match macro:
                 case _cc.PredefinedMacro():
-                    replacement = macro.func(invoc_pos, arguments, va_args)
+                    assert root_invoc_pos is not None
+                    replacement = macro.func(invoc_pos, root_invoc_pos, arguments, va_args)
                 case _RegularMacro():
                     replacement = expand_replacement(signature, macro.replacement, arguments, va_args)
                 case _:
@@ -703,20 +705,21 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         app.handle_message(MessageType.ERROR, pos, message, *args)
 
     class ObjectlikeFunction(typing.Protocol):
-        def __call__(self, invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+        def __call__(self, invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
             ...
 
     class FunctionlikeFunction(typing.Protocol):
-        def __call__(self, invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
+        def __call__(self, invoc_pos: _ct.Position, root_invoc_pos: _ct.Position,
+                     arg: _cc.MacroArg) -> list[_ct.Token] | None:
             ...
 
     def add_objectlike_macro(name: str, func: ObjectlikeFunction | None) -> None:
         if func is not None:
             signature = _cd.MacroSignature(name, params=None, is_variadic=False)
             require_paren = False
-            def func_2(invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
+            def func_2(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
                        va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
-                return func(invoc_pos)
+                return func(invoc_pos, root_invoc_pos)
             macro_registry[name] = _cc.PredefinedMacro(signature, require_paren, func_2)
         builtin_macros.add(name)
 
@@ -724,39 +727,37 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         if func is not None:
             signature = _cd.MacroSignature(name, params=("_",), is_variadic=False)
             require_paren = True
-            def func_2(invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
+            def func_2(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position, arguments: list[_cc.MacroArg] | None,
                        va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
                 assert arguments is not None
-                return func(invoc_pos, arguments[0])
+                return func(invoc_pos, root_invoc_pos, arguments[0])
             macro_registry[name] = _cc.PredefinedMacro(signature, require_paren, func_2)
         builtin_macros.add(name)
 
-    def date_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+    def date_func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
         months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
         text = '"%s %2d %04d"' % (months[date.month - 1], date.day, date.year)
         token = _ct.Token(_ct.TokenType.STRING_LIT, text, invoc_pos, synthetic=True)
         return [token]
 
-    def time_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+    def time_func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
         text = date.strftime('"%H:%M:%S"')
         token = _ct.Token(_ct.TokenType.STRING_LIT, text, invoc_pos, synthetic=True)
         return [token]
 
-    def file_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        resolved_position = resolve_root_invoc_pos()
+    def file_func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+        resolved_position = resolve_root_invoc_pos(root_invoc_pos)
         text = _make_string_lit(resolved_position.path)
         token = _ct.Token(_ct.TokenType.STRING_LIT, text, invoc_pos, synthetic=True)
         return [token]
 
-    def line_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        resolved_position = resolve_root_invoc_pos()
+    def line_func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+        resolved_position = resolve_root_invoc_pos(root_invoc_pos)
         text = str(resolved_position.line_no)
         token = _ct.Token(_ct.TokenType.NUMBER, text, invoc_pos, synthetic=True)
         return [token]
 
-    def resolve_root_invoc_pos() -> ResolvedPosition:
-        pos = root_invoc_pos
-        assert pos is not None
+    def resolve_root_invoc_pos(pos: _ct.Position) -> ResolvedPosition:
         if include_stack:
             top = include_stack[-1]
             assert pos.file_index == top.file_index
@@ -766,7 +767,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             source = root_source
         return source.position_tracker(pos.pos_in_file)
 
-    def pragma_func(invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
+    def pragma_func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position,
+                    arg: _cc.MacroArg) -> list[_ct.Token] | None:
         expanded = macro_expand(arg.tokens, arg.end_pos)
         if expanded is None:
             return None
@@ -827,7 +829,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         return []
 
     def make_number_func(text: str) -> ObjectlikeFunction:
-        def func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
+        def func(invoc_pos: _ct.Position, root_invoc_pos: _ct.Position) -> list[_ct.Token] | None:
             token = _ct.Token(_ct.TokenType.NUMBER, text, invoc_pos, synthetic=True)
             return [token]
         return func

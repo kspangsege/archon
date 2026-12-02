@@ -153,10 +153,20 @@ class PredefinedMacro(MacroBase):
 # not `None` when and only when the macro is variadic. The macro can only be variadic if it
 # is function-like.
 #
-# The function must return `None` if and only if an error occurred.
+# Let I be the macro-naming identifier token in the macro invocation. Then
+#
+#  - `invoc_pos` is the position of I, and
+#
+#  - if I occurs at the top level, i.e., is not part of the expansion of another macro,
+#    `root_invoc_pos` is the position of I. Otherwise, `root_invoc_pos` is the position of
+#    the macro-naming identifier token of the outer-most macro invocation from the point of
+#    view of the occurrence of I. Note that `root_invoc_pos` is the position that `__LINE__`
+#    refers to.
+#
+# The function must return `None` if and only if an error occurs.
 #
 class MacroFunction(typing.Protocol):
-    def __call__(self, invoc_pos: _ct.Position, /, arguments: list[MacroArg] | None,
+    def __call__(self, invoc_pos: _ct.Position, root_invoc_pos: _ct.Position, /, arguments: list[MacroArg] | None,
                  va_args: MacroArg | None) -> list[_ct.Token] | None:
         ...
 
