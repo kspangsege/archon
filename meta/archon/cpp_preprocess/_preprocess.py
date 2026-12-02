@@ -162,9 +162,10 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     invoc_stack: list[_InvocStackEntry] = []
     active_set: set[str] = set()
     in_argument = False
+    root_invoc_pos: _ct.Position | None = None  # Position of latest outer-most macro invocation
 
     def process(tokens_iter: typing.Iterator[_ct.Token], error_occurred: _b.Wrap[bool]) -> _cabc.Iterator[_ct.Token]:
-        nonlocal in_argument
+        nonlocal in_argument, root_invoc_pos
 
         base_level = len(invoc_stack)
         def next_token() -> _ct.Token:
@@ -222,6 +223,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 token = next_token()
                 continue
             invoc_pos = token.pos
+            if not invoc_stack:
+                root_invoc_pos = invoc_pos
             signature = macro.signature
             if signature.params is None:
                 # Object-like macro
@@ -278,7 +281,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     if paren_level == 0:
                         record_arg(token)
                         break
-                elif token.type_ is _ct.TokenType.END_OF_INPUT:
+                elif token.type_ is _ct.TokenType.END_OF_INPUT or token.type_ is _ct.TokenType.INCLUDE_END:
                     error(token.pos, "Expected closing parenthesis or comma in invocation of function-like macro %s",
                           _b.clamped_quote(name, 64))
                     error_occurred.value = True
@@ -564,18 +567,18 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 tokens.append(token_2)
 
     def directive_handler(tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position,
-                          end_of_input: bool) -> None:
+                          end_of_input: bool) -> _ct.Token | None:
         if in_argument:
             error(pos, "Preprocessing directive inside macro argument is not allowed")
-            return
+            return None
         result = _cd.preparse_directive(tokens, error)
         if result is None:
-            return
+            return None
         directive_type, remaining_tokens = result
         macro: _Macro | None
         match directive_type:
             case _cd.DirectiveType.NULL:
-                return
+                return None
             case _cd.DirectiveType.IF:
                 raise NotImplementedError         
             case _cd.DirectiveType.IFDEF:
@@ -595,7 +598,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             case _cd.DirectiveType.INCLUDE:
                 include_directive = _cd.parse_include_directive(remaining_tokens, pos, end_pos, macro_expand, error)
                 if include_directive is None:
-                    return
+                    return None
                 includer_index = include_stack[-1].file_index if include_stack else root_file_index
                 file_index = app.resolve_include(include_directive.path, include_directive.resolution_type,
                                                  includer_index)
@@ -603,10 +606,10 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     match include_directive.resolution_type:
                         case _cd.ResolutionType.BRACKETED:
                             error(pos, "Cannot find header <%s>", include_directive.path)
-                            return
+                            return None
                         case _cd.ResolutionType.QUOTED:
                             error(pos, 'Cannot find source file "%s"', include_directive.path)
-                            return
+                            return None
                     typing.assert_never(include_directive.resolution_type)
                 source = app.open_file(file_index)
                 text_pos_tracker = source.position_tracker.text_pos_tracker
@@ -618,16 +621,16 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 directive_filter = _cd.DirectiveFilter(tokenizer, directive_handler)
                 entry = _IncludeStackEntry(file_index, source, directive_filter)
                 include_stack.append(entry)
-                return
+                return _ct.Token(_ct.TokenType.INCLUDE_BEGIN, "", _ct.Position(file_index, 0))
             case _cd.DirectiveType.DEFINE:
                 define_directive = _cd.parse_define_directive(remaining_tokens, pos, end_pos, error)
                 if define_directive is None:
-                    return
+                    return None
                 signature = define_directive.signature
                 name = signature.name
                 if name in builtin_macros:
                     error(pos, "Cannot define built-in macro `%s`", name)
-                    return
+                    return None
                 existing = macro_registry.get(name)
                 if existing:
                     # Identical redefinition is a no-op
@@ -635,31 +638,31 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                             _same_macro_signature(existing.signature, signature) and
                             _same_replacement_list(existing.replacement, define_directive.replacement))
                     if same:
-                        return
+                        return None
                     error(pos, "Redefinition of macro %s", _b.clamped_quote(name, 64))
                     # FIXME: Consider logging separate message ("note" level) pointing to
                     # position of preexisting definition    
-                    return
+                    return None
                 macro = _RegularMacro(signature, define_directive.replacement, define_directive.pos)
                 macro_registry[name] = macro
-                return
+                return None
             case _cd.DirectiveType.UNDEF:
                 undef_directive = _cd.parse_undef_directive(remaining_tokens, pos, end_pos, error)
                 if undef_directive is None:
-                    return
+                    return None
                 if undef_directive.name in builtin_macros:
                     error(pos, "Cannot undefine built-in macro `%s`", undef_directive.name)
-                    return
+                    return None
                 macro = macro_registry.get(undef_directive.name)
                 if macro is None:
-                    return  # No-op
+                    return None  # No-op
                 del macro_registry[undef_directive.name]
-                return
+                return None
             case _cd.DirectiveType.LINE:
                 line_directive = _cd.parse_line_directive(remaining_tokens, pos, end_pos, macro_expand,
                                                           config.encoding_info, error)
                 if line_directive is None:
-                    return
+                    return None
                 # A `#line` directive applies to the first physical line that follows the
                 # last physical line of the directive. Therefore, if the directive is
                 # terminated by the end of input, there is nothing for it to apply to. Had
@@ -667,7 +670,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 # in the file, the directive would still have applied to the "end of input"
                 # token.
                 if end_of_input:
-                    return
+                    return None
                 # Since the directive is terminated by a newline token, the current line
                 # index of the position tracker is the index of the first physical line that
                 # follows the directive, which is the target line index of the directive
@@ -682,18 +685,18 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 line_index_base = source.position_tracker.current_line_index
                 line_no_base = line_directive.line_no
                 source.position_tracker.add_override(line_directive.path, line_index_base, line_no_base)
-                return
+                return None
             case _cd.DirectiveType.ERROR:
                 text = "".join(token.reconstruct() for token in remaining_tokens)
                 app.handle_message(MessageType.ERROR, pos, "#error %s", text)
-                return
+                return None
             case _cd.DirectiveType.WARNING:
                 text = "".join(token.reconstruct() for token in remaining_tokens)
                 app.handle_message(MessageType.WARNING, pos, "#warning %s", text)
-                return
+                return None
             case _cd.DirectiveType.PRAGMA:
                 app.handle_pragma(remaining_tokens, pos, end_pos)
-                return
+                return None
         typing.assert_never(directive_type)
 
     def error(pos: _ct.Position, message: str, *args: typing.Any) -> None:
@@ -740,32 +743,28 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         return [token]
 
     def file_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        root_invoc_pos = invoc_stack[0].invoc_pos if invoc_stack else invoc_pos
-        if include_stack:
-            top = include_stack[-1]
-            assert root_invoc_pos.file_index == top.file_index
-            source = top.source
-        else:
-            assert root_invoc_pos.file_index == root_file_index
-            source = root_source
-        resolved_position = source.position_tracker(root_invoc_pos.pos_in_file)
+        resolved_position = resolve_root_invoc_pos()
         text = _make_string_lit(resolved_position.path)
         token = _ct.Token(_ct.TokenType.STRING_LIT, text, invoc_pos, synthetic=True)
         return [token]
 
     def line_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        root_invoc_pos = invoc_stack[0].invoc_pos if invoc_stack else invoc_pos
-        if include_stack:
-            top = include_stack[-1]
-            assert root_invoc_pos.file_index == top.file_index
-            source = top.source
-        else:
-            assert root_invoc_pos.file_index == root_file_index
-            source = root_source
-        resolved_position = source.position_tracker(root_invoc_pos.pos_in_file)
+        resolved_position = resolve_root_invoc_pos()
         text = str(resolved_position.line_no)
         token = _ct.Token(_ct.TokenType.NUMBER, text, invoc_pos, synthetic=True)
         return [token]
+
+    def resolve_root_invoc_pos() -> ResolvedPosition:
+        pos = root_invoc_pos
+        assert pos is not None
+        if include_stack:
+            top = include_stack[-1]
+            assert pos.file_index == top.file_index
+            source = top.source
+        else:
+            assert pos.file_index == root_file_index
+            source = root_source
+        return source.position_tracker(pos.pos_in_file)
 
     def pragma_func(invoc_pos: _ct.Position, arg: _cc.MacroArg) -> list[_ct.Token] | None:
         expanded = macro_expand(arg.tokens, arg.end_pos)
@@ -936,6 +935,7 @@ class _TokenIterator(_cabc.Iterator[_ct.Token]):
 
     @typing.override
     def __next__(self) -> _ct.Token:
+        token: _ct.Token | None
         while True:
             if not self._include_stack:
                 if self._at_end:
@@ -952,6 +952,7 @@ class _TokenIterator(_cabc.Iterator[_ct.Token]):
                 break
             top.source.input_.close()
             self._include_stack.pop()
+            return _ct.Token(_ct.TokenType.INCLUDE_END, "", token.pos)
         token_type = token.type_
         if token_type is _ct.TokenType.IDENTIFIER:
             if not _cd.verify_no_va_names(token.text, token.pos, self._error_handler, synthetic=False):

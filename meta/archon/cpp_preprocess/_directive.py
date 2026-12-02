@@ -42,9 +42,13 @@ import archon.cpp_preprocess._unpack as _cu
 # passed for `end_of_input` if the terminating token was the "end of input" token
 # (`END_OF_INPUT`). Otherwise false will be passed for it.
 #
+# If the directive handler returns a token, that token will be produced by the directive
+# filter in place of the directive. Otherwise the directive filter will produce `None` in
+# place of the directive.
+#
 class DirectiveHandler(typing.Protocol):
     def __call__(self, tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position,
-                 end_of_input: bool, /) -> None:
+                 end_of_input: bool, /) -> _ct.Token | None:
         ...
 
 
@@ -62,6 +66,11 @@ class DirectiveHandler(typing.Protocol):
 # line containing the directive if that logical line is terminated by the "end of input"
 # token rather than by a newline token.
 #
+# When an invocation of `next_token()` causes the directive handler to be invoked,
+# `next_token()` returns whatever the directive handler returns, which is either a token or
+# `None`. Otherwise, `next_token()` simply returns the next token, including the final "end
+# of input" token.
+#
 class DirectiveFilter:
     def __init__(self, tokenizer: _ct.Tokenizer, directive_handler: DirectiveHandler) -> None:
         self._tokenizer = tokenizer
@@ -70,15 +79,6 @@ class DirectiveFilter:
         self._num_pending = 0
         self._nonwhitespace_seen = False
 
-    # This function returns `None` if the invocation causes the directive handler to be
-    # invoked. This means that the caller should repeat the invocation of `next_token()`. It
-    # allows the caller to reconsider the invocation of `next_token()` when circumstances
-    # may have changed due to the handling of a directive. For example, after an `#include`
-    # directive, the caller may instead want to fetch the next token from a different
-    # directive filter.
-    #
-    # The end of the token stream is marked by an END_OF_INPUT token.
-    #
     def next_token(self) -> _ct.Token | None:
         n = self._num_pending
         if n > 0:
@@ -120,12 +120,12 @@ class DirectiveFilter:
         while i < j and self._tokens[i].type_ in _ct.SPACE:
             i += 1
         end_of_input = terminator.type_ is _ct.TokenType.END_OF_INPUT
-        self._directive_handler(self._tokens[i:j], pos, terminator.pos, end_of_input)
+        result = self._directive_handler(self._tokens[i:j], pos, terminator.pos, end_of_input)
         if end_of_input:
             self._tokens.clear()
             self._tokens.append(terminator)
             self._num_pending = 1
-        return None
+        return result
 
 
 # This function determines the type of directive made up by the specified tokens, which must

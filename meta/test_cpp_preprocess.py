@@ -1640,17 +1640,17 @@ def test_CppPreprocess_Preprocess_MacroExpansion_TokenFusion(context: _t.Context
 def test_CppPreprocess_Preprocess_MacroExpansion_PredefinedMacros(context: _t.Context) -> None:
     path = "test.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-        __cplusplus
-        __DATE__
-        __TIME__
-        __FILE__
-        __LINE__
-        __STDC_EMBED_NOT_FOUND__
-        __STDC_EMBED_FOUND__
-        __STDC_EMBED_EMPTY__
-        __STDC_HOSTED__
-        __STDCPP_DEFAULT_NEW_ALIGNMENT__
-        __STDCPP_THREADS__
+      __cplusplus
+      __DATE__
+      __TIME__
+      __FILE__
+      __LINE__
+      __STDC_EMBED_NOT_FOUND__
+      __STDC_EMBED_FOUND__
+      __STDC_EMBED_EMPTY__
+      __STDC_HOSTED__
+      __STDCPP_DEFAULT_NEW_ALIGNMENT__
+      __STDCPP_THREADS__
     """), [
         (_cp.TokenType.NUMBER, "202603L", path, 1, 0, (), True),
         (_cp.TokenType.NEWLINE, "\n", path, 1, 11, (), False),
@@ -1676,6 +1676,33 @@ def test_CppPreprocess_Preprocess_MacroExpansion_PredefinedMacros(context: _t.Co
         (_cp.TokenType.NEWLINE, "\n", path, 11, 18, (), False),
     ], 12, 0, date=datetime.datetime(2026, 1, 5, 22, 35, 1, tzinfo=datetime.UTC))
 
+    # If `__LINE__` expands inside the expansion of another macro, `__LINE__` expands to the
+    # line number of the outer invocation.
+    path = "test-2.cpp"
+    _check_preprocess(context, path, _trim_cpp_text(r"""
+      #define A __LINE__
+      #define B() __LINE__
+      #define C A
+      #define D B
+      A
+      B
+      (
+      )
+      C
+      D
+      (
+      )
+    """), [
+        (_cp.TokenType.NUMBER, "5", path, 1, 10, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 5, 1, (), False),
+        (_cp.TokenType.NUMBER, "6", path, 2, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 8, 1, (), False),
+        (_cp.TokenType.NUMBER, "9", path, 1, 10, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 9, 1, (), False),
+        (_cp.TokenType.NUMBER, "10", path, 2, 12, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 12, 1, (), False),
+    ], 13, 0)
+
 
 def test_CppPreprocess_Preprocess_IncludeDirective(context: _t.Context) -> None:
     root_path = "test.cpp"
@@ -1692,11 +1719,91 @@ def test_CppPreprocess_Preprocess_IncludeDirective(context: _t.Context) -> None:
     """), [
         (_cp.TokenType.IDENTIFIER, "foo", root_path, 1, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 1, 3, (), False),
+        (_cp.TokenType.INCLUDE_BEGIN, "", bar_path, 1, 0, (), False),
         (_cp.TokenType.IDENTIFIER, "bar", bar_path, 1, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", bar_path, 1, 3, (), False),
+        (_cp.TokenType.INCLUDE_END, "", bar_path, 2, 0, (), False),
         (_cp.TokenType.IDENTIFIER, "baz", root_path, 3, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 3, 3, (), False),
     ], 4, 0, headers=headers)
+
+    # Tokens of a macro invocation cannot cross file boundary
+    root_path = "test-2.cpp"
+    foo_path = "foo.hpp"
+    bar_path = "bar.hpp"
+    headers = {
+        foo_path: _trim_cpp_text(r"""
+          (1)
+          F
+        """),
+        bar_path: "",
+    }
+    _check_preprocess(context, root_path, _trim_cpp_text(r"""
+      #define F(x) x
+      F
+      #include <foo.hpp>
+      (2)
+      F
+      #include <bar.hpp>
+      (3)
+    """), [
+        (_cp.TokenType.IDENTIFIER, "F", root_path, 2, 0, (), False),
+        (_cp.TokenType.NEWLINE, "\n", root_path, 2, 1, (), False),
+        (_cp.TokenType.INCLUDE_BEGIN, "", foo_path, 1, 0, (), False),
+        (_cp.TokenType.LPAREN, "(", foo_path, 1, 0, (), False),
+        (_cp.TokenType.NUMBER, "1", foo_path, 1, 1, (), False),
+        (_cp.TokenType.RPAREN, ")", foo_path, 1, 2, (), False),
+        (_cp.TokenType.NEWLINE, "\n", foo_path, 1, 3, (), False),
+        (_cp.TokenType.IDENTIFIER, "F", foo_path, 2, 0, (), False),
+        (_cp.TokenType.NEWLINE, "\n", foo_path, 2, 1, (), False),
+        (_cp.TokenType.INCLUDE_END, "", foo_path, 3, 0, (), False),
+        (_cp.TokenType.LPAREN, "(", root_path, 4, 0, (), False),
+        (_cp.TokenType.NUMBER, "2", root_path, 4, 1, (), False),
+        (_cp.TokenType.RPAREN, ")", root_path, 4, 2, (), False),
+        (_cp.TokenType.NEWLINE, "\n", root_path, 4, 3, (), False),
+        (_cp.TokenType.IDENTIFIER, "F", root_path, 5, 0, (), False),
+        (_cp.TokenType.NEWLINE, "\n", root_path, 5, 1, (), False),
+        (_cp.TokenType.INCLUDE_BEGIN, "", bar_path, 1, 0, (), False),
+        (_cp.TokenType.INCLUDE_END, "", bar_path, 1, 0, (), False),
+        (_cp.TokenType.LPAREN, "(", root_path, 7, 0, (), False),
+        (_cp.TokenType.NUMBER, "3", root_path, 7, 1, (), False),
+        (_cp.TokenType.RPAREN, ")", root_path, 7, 2, (), False),
+        (_cp.TokenType.NEWLINE, "\n", root_path, 7, 3, (), False),
+    ], 8, 0, headers=headers)
+    root_path = "test-3.cpp"
+    foo_path = "foo.hpp"
+    headers = {
+        foo_path: _trim_cpp_text(r"""
+          )
+        """),
+    }
+    _check_preprocess(context, root_path, _trim_cpp_text(r"""
+      #define F(x) x
+      F(1
+      #include <foo.hpp>
+    """), [], 4, 0, expected_errors=[
+        ('Preprocessing directive inside macro argument is not allowed', root_path, 3, 0),
+        ('Expected closing parenthesis or comma in invocation of function-like macro "F"', root_path, 4, 0),
+    ], headers=headers)
+    root_path = "test-4.cpp"
+    foo_path = "foo.hpp"
+    headers = {
+        foo_path: _trim_cpp_text(r"""
+          F(1
+        """),
+    }
+    _check_preprocess(context, root_path, _trim_cpp_text(r"""
+      #define F(x) x
+      #include <foo.hpp>
+      )
+    """), [
+        (_cp.TokenType.INCLUDE_BEGIN, "", foo_path, 1, 0, (), False),
+        (_cp.TokenType.INCLUDE_END, "", foo_path, 2, 0, (), False),
+        (_cp.TokenType.RPAREN, ")", root_path, 3, 0, (), False),
+        (_cp.TokenType.NEWLINE, "\n", root_path, 3, 1, (), False),
+    ], 4, 0, expected_errors=[
+        ('Expected closing parenthesis or comma in invocation of function-like macro "F"', foo_path, 2, 0),
+    ], headers=headers)
 
 
 def test_CppPreprocess_Preprocess_LineDirective(context: _t.Context) -> None:
@@ -1705,12 +1812,15 @@ def test_CppPreprocess_Preprocess_LineDirective(context: _t.Context) -> None:
       foo
       #line 7
       bar
+      __LINE__
     """), [
         (_cp.TokenType.IDENTIFIER, "foo", path, 1, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", path, 1, 3, (), False),
         (_cp.TokenType.IDENTIFIER, "bar", path, 7, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", path, 7, 3, (), False),
-    ], 8, 0)
+        (_cp.TokenType.NUMBER, "8", path, 8, 0, (), True),
+        (_cp.TokenType.NEWLINE, "\n", path, 8, 8, (), False),
+    ], 9, 0)
 
 
 
