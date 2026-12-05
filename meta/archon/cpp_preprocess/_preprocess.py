@@ -161,11 +161,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     include_stack: list[_IncludeStackEntry] = []
     invoc_stack: list[_InvocStackEntry] = []
     active_set: set[str] = set()
-    root_invoc_pos: _ct.Position | None = None  # Position of latest outer-most macro invocation
 
     def process(elems_iter: typing.Iterator[_cd.Element], error_occurred: _b.Wrap[bool]) -> _cabc.Iterator[_ct.Token]:
-        nonlocal root_invoc_pos
-
         base_level = len(invoc_stack)
         def next_elem() -> _cd.Element:
             while len(invoc_stack) > base_level:
@@ -230,8 +227,6 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 elem = next_elem()
                 continue
             invoc_pos = token.pos
-            if not invoc_stack:
-                root_invoc_pos = invoc_pos
             signature = macro.signature
             if signature.params is None:
                 # Object-like macro
@@ -239,7 +234,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     case _cc.PredefinedMacro():
                         replacement = macro.func(invoc_pos, arguments=None, va_args=None)
                     case _RegularMacro():
-                        replacement = expand_replacement(signature, macro.replacement, arguments=None, va_args=None)
+                        replacement = expand_replacement(invoc_pos, macro.definition_pos, signature, macro.replacement,
+                                                         arguments=None, va_args=None)
                     case _:
                         typing.assert_never(macro)
                 if replacement is not None:
@@ -345,7 +341,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 case _cc.PredefinedMacro():
                     replacement = macro.func(invoc_pos, arguments, va_args)
                 case _RegularMacro():
-                    replacement = expand_replacement(signature, macro.replacement, arguments, va_args)
+                    replacement = expand_replacement(invoc_pos, macro.definition_pos, signature, macro.replacement,
+                                                     arguments, va_args)
                 case _:
                     typing.assert_never(macro)
             if replacement is not None:
@@ -364,11 +361,13 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         entry = invoc_stack.pop()
         active_set.remove(entry.macro_name)
 
-    def expand_replacement(signature: _cd.MacroSignature, replacement: tuple[_cd.ReplaceElem, ...],
-                           arguments: list[_cc.MacroArg] | None,
+    def expand_replacement(invoc_pos: _ct.Position, def_pos: _ct.Position, signature: _cd.MacroSignature,
+                           replacement: tuple[_cd.ReplaceElem, ...], arguments: list[_cc.MacroArg] | None,
                            va_args: _cc.MacroArg | None) -> list[_ct.Token] | None:
         assert (signature.params is not None) == (arguments is not None)
         assert (signature.params is not None and signature.is_variadic) == (va_args is not None)
+
+        invoc_context = _ct.InvocContext(def_pos.context.file_index, invoc_pos)
 
         def expand(elements: _cabc.Sequence[_cd.ReplaceElem]) -> list[_ct.Token]:
             result: list[_ct.Token] = []
@@ -386,7 +385,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                         accum = token
                         return
                     # Keep position of first operator that performs a nontrivial fusing operation
-                    fuse_pos = accum.pos if composed else operator_pos
+                    fuse_pos = accum.pos if composed else operator_pos.with_context(invoc_context)
                     accum = fuse_tokens(accum, token, fuse_pos)
                     composed = True
                 assert fuse_operation.rights
@@ -428,7 +427,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         def expand_primitive(prim: _cd.ReplacePrim, is_fuse_context: bool) -> _cabc.Sequence[_ct.Token]:
             match prim:
                 case _ct.Token() as token:
-                    return [token]
+                    return [dataclasses.replace(token, pos=token.pos.with_context(invoc_context))]
                 case _cd.ParamRef() as ref:
                     return expand_arg(ref.param_index, is_fuse_context)
                 case _cd.VaArgs():
@@ -443,7 +442,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                             return [stringify_arg(None, op.pos)]
                         case _cd.VaOpt() as va_opt:
                             tokens = expand_va_opt(va_opt, trim=True)
-                            return [stringify(tokens, op.pos)]
+                            return [stringify(tokens, op.pos.with_context(invoc_context))]
                     typing.assert_never(op.operand)
             typing.assert_never(prim)
 
@@ -476,9 +475,12 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
 
         def stringify_arg(param_index: int | None, operator_pos: _ct.Position) -> _ct.Token:
             slot = get_arg_slot(param_index)
-            if slot.stringified is None:
-                slot.stringified = stringify(slot.arg.tokens, operator_pos)
-            return slot.stringified
+            pos = operator_pos.with_context(invoc_context)
+            if slot.stringified is not None:
+                return dataclasses.replace(slot.stringified, pos=pos)
+            token = stringify(slot.arg.tokens, pos)
+            slot.stringified = token
+            return token
 
         arg_slots = [_ArgSlot(a) for a in arguments] if arguments is not None else None
         va_args_slot = None
@@ -498,8 +500,6 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             return None
 
     def macro_expand(tokens: _cabc.Sequence[_ct.Token], end_pos: _ct.Position) -> list[_ct.Token] | None:
-        nonlocal root_invoc_pos
-        orig_root_invoc_pos = root_invoc_pos
         tokens_2 = list(tokens) + [_ct.Token(_ct.TokenType.END_OF_INPUT, "", end_pos)]
         result: list[_ct.Token] = []
         error_occurred = _b.Wrap(False)
@@ -507,7 +507,6 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             if token.type_ is _ct.TokenType.END_OF_INPUT:
                 break
             result.append(token)
-        root_invoc_pos = orig_root_invoc_pos
         if error_occurred.value:
             return None
         return result
@@ -520,6 +519,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     # whitespace when performing stringification in the context of
     # `__VA_OPT__()`. Therefore, the caller must ensure absence of leading and trailing
     # whitespace.
+    #
     def stringify(tokens: list[_ct.Token], operator_pos: _ct.Position) -> _ct.Token:
         parts: list[str] = []
         pending_space = False
@@ -565,7 +565,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
 
     def synthesize_tokens(text: str, pos: _ct.Position, offset_map: _tp.PosMap | None = None,
                           generate_error_messages: bool = False) -> list[_ct.Token] | None:
-        dummy_file_index = 0
+        dummy_context = _ct.RootContext(file_index=0)
         dummy_tracker = _tp.TextPosTracker()
         with io.StringIO(text) as input_:
             has_error = False
@@ -580,7 +580,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     return pos
                 offset_2 = offset_map.map_(offset)
                 return pos.shift(offset_2)
-            tokenizer = _ct.Tokenizer(input_, dummy_file_index, dummy_tracker, error_handler)
+            tokenizer = _ct.Tokenizer(input_, dummy_context, dummy_tracker, error_handler)
             tokens: list[_ct.Token] = []
             while True:
                 token = tokenizer.next_token()
@@ -633,11 +633,12 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                             return
                     typing.assert_never(include_directive.resolution_type)
                 source = app.open_file(file_index)
+                context = _ct.IncludeContext(file_index, include_directive.pos)
                 text_pos_tracker = source.position_tracker.text_pos_tracker
                 # If the include directive is terminated by a newline token, the last line
                 # of the included file should also be terminated by a newline token
                 ensure_final_newline = not end_of_input
-                tokenizer = _ct.Tokenizer(source.input_, file_index, text_pos_tracker, error,
+                tokenizer = _ct.Tokenizer(source.input_, context, text_pos_tracker, error,
                                           ensure_final_newline=ensure_final_newline)
                 directive_separator = _cd.DirectiveSeparator(tokenizer)
                 entry = _IncludeStackEntry(file_index, source, directive_separator)
@@ -698,10 +699,10 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 # (guaranteed by the directive separator).
                 if include_stack:
                     top = include_stack[-1]
-                    assert end_pos.file_index == top.file_index
+                    assert end_pos.context.file_index == top.file_index
                     source = top.source
                 else:
-                    assert end_pos.file_index == root_file_index
+                    assert end_pos.context.file_index == root_file_index
                     source = root_source
                 line_index_base = source.position_tracker.current_line_index
                 line_no_base = line_directive.line_no
@@ -764,26 +765,27 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
         return [token]
 
     def file_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        resolved_position = resolve_root_invoc_pos()
+        resolved_position = resolve_root_invoc_pos(invoc_pos)
         text = _make_string_lit(resolved_position.path)
         token = _ct.Token(_ct.TokenType.STRING_LIT, text, invoc_pos, synthetic=True)
         return [token]
 
     def line_func(invoc_pos: _ct.Position) -> list[_ct.Token] | None:
-        resolved_position = resolve_root_invoc_pos()
+        resolved_position = resolve_root_invoc_pos(invoc_pos)
         text = str(resolved_position.line_no)
         token = _ct.Token(_ct.TokenType.NUMBER, text, invoc_pos, synthetic=True)
         return [token]
 
-    def resolve_root_invoc_pos() -> ResolvedPosition:
-        pos = root_invoc_pos
-        assert pos is not None
+    def resolve_root_invoc_pos(invoc_pos: _ct.Position) -> ResolvedPosition:
+        pos = invoc_pos
+        while isinstance(pos.context, _ct.InvocContext):
+            pos = pos.context.invoc_pos
         if include_stack:
             top = include_stack[-1]
-            assert pos.file_index == top.file_index
+            assert pos.context.file_index == top.file_index
             source = top.source
         else:
-            assert pos.file_index == root_file_index
+            assert pos.context.file_index == root_file_index
             source = root_source
         return source.position_tracker(pos.pos_in_file)
 
@@ -890,7 +892,8 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             macro_registry[macro.signature.name] = macro
 
     text_pos_tracker = root_source.position_tracker.text_pos_tracker
-    tokenizer = _ct.Tokenizer(root_source.input_, root_file_index, text_pos_tracker, error)
+    root_context = _ct.RootContext(root_file_index)
+    tokenizer = _ct.Tokenizer(root_source.input_, root_context, text_pos_tracker, error)
     directive_separator = _cd.DirectiveSeparator(tokenizer)
     iterator = _ElementIterator(directive_separator, include_stack, error)
     error_occurred = _b.Wrap(False)

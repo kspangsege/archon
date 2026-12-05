@@ -70,14 +70,14 @@ logger = _l.LimitLogger(root_logger, log_level.value)
 class Error(Exception):
     pass
 
+context = _cp.RootContext(file_index=0)
 tracker = _tp.TextPosTracker()
 
 
 def extract_macro_definition() -> _cp.DefineDirective:
     try:
         with open(path) as file_:
-            file_index = 0
-            tokenizer = _cp.Tokenizer(file_, file_index, tracker, error_handler)
+            tokenizer = _cp.Tokenizer(file_, context, tracker, error_handler)
             directive_separator = _cp.DirectiveSeparator(tokenizer)
             while True:
                 elem = directive_separator.next_elem()
@@ -113,10 +113,10 @@ def extract_macro_definition() -> _cp.DefineDirective:
 
 
 def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
-    assert pos.file_index == 0
+    assert pos.context == context
     text_pos = tracker.get_text_pos(pos.pos_in_file)
-    context = _l.FileContext(str(path), _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
-    _l.FileContextLogger(logger, context).error(message, *args)
+    file_context = _l.FileContext(str(path), _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
+    _l.FileContextLogger(logger, file_context).error(message, *args)
     raise Error from None
 
 

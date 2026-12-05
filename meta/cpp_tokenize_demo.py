@@ -56,23 +56,23 @@ if len(args) != 1:
 path = pathlib.Path(args[0])
 
 logger = _l.LimitLogger(root_logger, log_level.value)
+context = _cp.RootContext(file_index=0)
 tracker = _tp.TextPosTracker()
 
 def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
-    assert pos.file_index == 0
+    assert pos.context == context
     text_pos = tracker.get_text_pos(pos.pos_in_file)
-    context = _l.FileContext(str(path), _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
-    _l.FileContextLogger(logger, context).error(message, *args)
+    file_context = _l.FileContext(str(path), _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
+    _l.FileContextLogger(logger, file_context).error(message, *args)
 
 try:
     with open(path) as file_:
-        file_index = 0
-        tokenizer = _cp.Tokenizer(file_, file_index, tracker, error_handler,
+        tokenizer = _cp.Tokenizer(file_, context, tracker, error_handler,
                                   ensure_final_newline=ensure_final_newline.value)
         while True:
             token = tokenizer.next_token()
             pos = token.pos
-            assert pos.file_index == 0
+            assert pos.context == context
             text_pos = tracker.get_text_pos(pos.pos_in_file)
             string = _b.clamped_quote(token.text, 64)
             if token.synthetic:

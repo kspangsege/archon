@@ -1317,25 +1317,25 @@ def test_CppPreprocess_UnpackStringLiteral(context: _t.Context) -> None:
 
 
 def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
-    file_index = 0
-    _check_valid_define_directive(context, "M", file_index, "M", None, False, ())
-    _check_valid_define_directive(context, "M()", file_index, "M", (), False, ())
-    _check_valid_define_directive(context, "M(x)", file_index, "M", ("x",), False, ())
-    _check_valid_define_directive(context, "M(...)", file_index, "M", (), True, ())
-    _check_valid_define_directive(context, "M(x, ...)", file_index, "M", ("x",), True, ())
-    _check_valid_define_directive(context, "M foo", file_index, "M", None, False, (
-        _cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(file_index, 2)),
+    pos_context = _cp.RootContext(file_index=0)
+    _check_valid_define_directive(context, "M", pos_context, "M", None, False, ())
+    _check_valid_define_directive(context, "M()", pos_context, "M", (), False, ())
+    _check_valid_define_directive(context, "M(x)", pos_context, "M", ("x",), False, ())
+    _check_valid_define_directive(context, "M(...)", pos_context, "M", (), True, ())
+    _check_valid_define_directive(context, "M(x, ...)", pos_context, "M", ("x",), True, ())
+    _check_valid_define_directive(context, "M foo", pos_context, "M", None, False, (
+        _cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(pos_context, 2)),
     ))
-    _check_valid_define_directive(context, "M(x) foo", file_index, "M", ("x",), False, (
-        _cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(file_index, 5)),
+    _check_valid_define_directive(context, "M(x) foo", pos_context, "M", ("x",), False, (
+        _cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(pos_context, 5)),
     ))
-    _check_valid_define_directive(context, "M(x) x", file_index, "M", ("x",), False, (
-        _cp.ParamRef(0, _cp.Position(file_index, 5)),
+    _check_valid_define_directive(context, "M(x) x", pos_context, "M", ("x",), False, (
+        _cp.ParamRef(0, _cp.Position(pos_context, 5)),
     ))
-    _check_valid_define_directive(context, "M(x, y) y x", file_index, "M", ("x", "y"), False, (
-        _cp.ParamRef(1, _cp.Position(file_index, 8)),
-        _cp.Token(_cp.TokenType.WHITESPACE, " ", _cp.Position(file_index, 9)),
-        _cp.ParamRef(0, _cp.Position(file_index, 10)),
+    _check_valid_define_directive(context, "M(x, y) y x", pos_context, "M", ("x", "y"), False, (
+        _cp.ParamRef(1, _cp.Position(pos_context, 8)),
+        _cp.Token(_cp.TokenType.WHITESPACE, " ", _cp.Position(pos_context, 9)),
+        _cp.ParamRef(0, _cp.Position(pos_context, 10)),
     ))
     _check_bad_define_directive(context, "defined foo", [
         ("`defined` cannot be used as a macro name in #define directive", 1, 0),
@@ -1346,8 +1346,8 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     _check_bad_define_directive(context, "M'c'", [
         ("Missing whitespace after macro name in definition of object-like macro", 1, 1),
     ])
-    _check_valid_define_directive(context, "M(x)'c'", file_index, "M", ("x",), False, [
-        _cp.Token(_cp.TokenType.CHAR_LIT, "'c'", _cp.Position(file_index, 4)),
+    _check_valid_define_directive(context, "M(x)'c'", pos_context, "M", ("x",), False, [
+        _cp.Token(_cp.TokenType.CHAR_LIT, "'c'", _cp.Position(pos_context, 4)),
     ])
 
     # `__VA_ARGS__`
@@ -1357,8 +1357,8 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     _check_bad_define_directive(context, "M(x) __VA_ARGS__", [
         ("`__VA_ARGS__` must only appear in body of a variadic macro definition", 1, 5),
     ])
-    _check_valid_define_directive(context, "M(...) __VA_ARGS__", file_index, "M", (), True, [
-        _cp.VaArgs(_cp.Position(file_index, 7)),
+    _check_valid_define_directive(context, "M(...) __VA_ARGS__", pos_context, "M", (), True, [
+        _cp.VaArgs(_cp.Position(pos_context, 7)),
     ])
     _check_bad_define_directive(context, "__VA_ARGS__ foo", [
         ("`__VA_ARGS__` must only appear in body of a variadic macro definition", 1, 0),
@@ -1383,9 +1383,9 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     _check_bad_define_directive(context, "M(...) __VA_OPT__((foo)", [
         ("Missing `)` after `__VA_OPT__(`", 1, 23),
     ])
-    _check_valid_define_directive(context, "M(...) __VA_OPT__(foo)", file_index, "M", (), True, [
-        _cp.VaOpt((_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(file_index, 18)),),
-                  _cp.Position(file_index, 7)),
+    _check_valid_define_directive(context, "M(...) __VA_OPT__(foo)", pos_context, "M", (), True, [
+        _cp.VaOpt((_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(pos_context, 18)),),
+                  _cp.Position(pos_context, 7)),
     ])
     _check_bad_define_directive(context, "M(...) __VA_OPT__(__VA_OPT__)", [
         ("`__VA_OPT__` is not allowed to occur inside `__VA_OPT__(...)`", 1, 18),
@@ -1398,12 +1398,12 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     ])
 
     # Stringification
-    _check_valid_define_directive(context, "M #x", file_index, "M", None, False, [
-        _cp.Token(_cp.TokenType.HASH, "#", _cp.Position(file_index, 2)),
-        _cp.Token(_cp.TokenType.IDENTIFIER, "x", _cp.Position(file_index, 3)),
+    _check_valid_define_directive(context, "M #x", pos_context, "M", None, False, [
+        _cp.Token(_cp.TokenType.HASH, "#", _cp.Position(pos_context, 2)),
+        _cp.Token(_cp.TokenType.IDENTIFIER, "x", _cp.Position(pos_context, 3)),
     ])
-    _check_valid_define_directive(context, "M(x) #x", file_index, "M", ("x",), False, [
-        _cp.StringifyOperation(_cp.ParamRef(0, _cp.Position(file_index, 6)), _cp.Position(file_index, 5)),
+    _check_valid_define_directive(context, "M(x) #x", pos_context, "M", ("x",), False, [
+        _cp.StringifyOperation(_cp.ParamRef(0, _cp.Position(pos_context, 6)), _cp.Position(pos_context, 5)),
     ])
     _check_bad_define_directive(context, "M(x) #", [
         ('Missing operand of `#` (stringify operator) in definition of macro "M"', 1, 6),
@@ -1419,27 +1419,27 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     _check_bad_define_directive(context, "M(x) #__VA_ARGS__", [
         ('`__VA_ARGS__` must only appear in body of a variadic macro definition', 1, 6),
     ])
-    _check_valid_define_directive(context, "M(...) #__VA_ARGS__", file_index, "M", (), True, [
-        _cp.StringifyOperation(_cp.VaArgs(_cp.Position(file_index, 8)), _cp.Position(file_index, 7)),
+    _check_valid_define_directive(context, "M(...) #__VA_ARGS__", pos_context, "M", (), True, [
+        _cp.StringifyOperation(_cp.VaArgs(_cp.Position(pos_context, 8)), _cp.Position(pos_context, 7)),
     ])
     _check_bad_define_directive(context, "M(x) #__VA_OPT__()", [
         ('`__VA_OPT__` must only appear in body of a variadic macro definition', 1, 6),
     ])
-    _check_valid_define_directive(context, "M(...) #__VA_OPT__()", file_index, "M", (), True, [
-        _cp.StringifyOperation(_cp.VaOpt((), _cp.Position(file_index, 8)), _cp.Position(file_index, 7)),
+    _check_valid_define_directive(context, "M(...) #__VA_OPT__()", pos_context, "M", (), True, [
+        _cp.StringifyOperation(_cp.VaOpt((), _cp.Position(pos_context, 8)), _cp.Position(pos_context, 7)),
     ])
 
     # Token fusion
-    _check_valid_define_directive(context, "M foo ## bar", file_index, "M", None, False, [
-        _cp.FuseOperation(_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(file_index, 2)), (
-            _cp.FuseOperation.Right(_cp.Token(_cp.TokenType.IDENTIFIER, "bar", _cp.Position(file_index, 9)),
-                                    _cp.Position(file_index, 6)),
-        ), _cp.Position(file_index, 2)),
+    _check_valid_define_directive(context, "M foo ## bar", pos_context, "M", None, False, [
+        _cp.FuseOperation(_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(pos_context, 2)), (
+            _cp.FuseOperation.Right(_cp.Token(_cp.TokenType.IDENTIFIER, "bar", _cp.Position(pos_context, 9)),
+                                    _cp.Position(pos_context, 6)),
+        ), _cp.Position(pos_context, 2)),
     ])
-    _check_valid_define_directive(context, "M(x) foo ## x", file_index, "M", ("x",), False, [
-        _cp.FuseOperation(_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(file_index, 5)), (
-            _cp.FuseOperation.Right(_cp.ParamRef(0, _cp.Position(file_index, 12)), _cp.Position(file_index, 9)),
-        ), _cp.Position(file_index, 5)),
+    _check_valid_define_directive(context, "M(x) foo ## x", pos_context, "M", ("x",), False, [
+        _cp.FuseOperation(_cp.Token(_cp.TokenType.IDENTIFIER, "foo", _cp.Position(pos_context, 5)), (
+            _cp.FuseOperation.Right(_cp.ParamRef(0, _cp.Position(pos_context, 12)), _cp.Position(pos_context, 9)),
+        ), _cp.Position(pos_context, 5)),
     ])
     _check_bad_define_directive(context, "M ## foo", [
         ('`##` (fuse operator) is not allowed at beginning of replacement list in definition of macro "M"', 1, 2),
@@ -1453,13 +1453,13 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     _check_bad_define_directive(context, "M(x) foo ##", [
         ('`##` (fuse operator) is not allowed at end of replacement list in definition of macro "M"', 1, 9),
     ])
-    _check_valid_define_directive(context, "M(x) x ## ## x", file_index, "M", ("x",), False, [
-        _cp.FuseOperation(_cp.ParamRef(0, _cp.Position(file_index, 5)), (
-            _cp.FuseOperation.Right(_cp.Token(_cp.TokenType.HASH_HASH, "##", _cp.Position(file_index, 10)),
-                                    _cp.Position(file_index, 7)),
-        ), _cp.Position(file_index, 5)),
-        _cp.Token(_cp.TokenType.WHITESPACE, " ", _cp.Position(file_index, 12)),
-        _cp.ParamRef(0, _cp.Position(file_index, 13)),
+    _check_valid_define_directive(context, "M(x) x ## ## x", pos_context, "M", ("x",), False, [
+        _cp.FuseOperation(_cp.ParamRef(0, _cp.Position(pos_context, 5)), (
+            _cp.FuseOperation.Right(_cp.Token(_cp.TokenType.HASH_HASH, "##", _cp.Position(pos_context, 10)),
+                                    _cp.Position(pos_context, 7)),
+        ), _cp.Position(pos_context, 5)),
+        _cp.Token(_cp.TokenType.WHITESPACE, " ", _cp.Position(pos_context, 12)),
+        _cp.ParamRef(0, _cp.Position(pos_context, 13)),
     ])
 
 
@@ -1881,23 +1881,23 @@ def _check_tokenize(context: _t.Context, cpp_text: str, expected_tokens: list[_E
     errors: list[_Message] = []
     position_tracker = _tp.TextPosTracker()
     path = "test.cpp"
-    file_index = 0
+    pos_context = _cp.RootContext(file_index=0)
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
-        context.check_equal(pos.file_index, file_index)
+        context.check(pos.context == pos_context)
         text_pos = position_tracker.get_text_pos(pos.pos_in_file)
         errors.append(_Message(message % args, path, text_pos))
         file_context = _l.FileContext(path, _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
         _l.FileContextLogger(context.logger, file_context).error(message, *args)
-    tokens, end_pos = _tokenize(file_index, cpp_text, position_tracker, error_handler)
-    _check_tokens(context, tokens, expected_tokens, file_index, position_tracker)
-    context.check_equal(end_pos.file_index, file_index)
+    tokens, end_pos = _tokenize(pos_context, cpp_text, position_tracker, error_handler)
+    _check_tokens(context, tokens, expected_tokens, pos_context, position_tracker)
+    context.check(end_pos.context == pos_context)
     end_text_pos = position_tracker.get_text_pos(end_pos.pos_in_file)
     context.check_equal(end_text_pos.line_no, expected_end_line_no)
     context.check_equal(end_text_pos.pos_on_line, expected_end_pos_on_line)
     _check_messages(context, errors, expected_errors or [])
 
 
-def _check_valid_define_directive(context: _t.Context, text: str, file_index: int, expected_name: str,
+def _check_valid_define_directive(context: _t.Context, text: str, pos_context: _cp.Context, expected_name: str,
                                   expected_params: tuple[str, ...] | None, expected_is_variadic: bool,
                                   expected_replacement: _cabc.Sequence[_cp.ReplaceElem]) -> None:
     error = False
@@ -1905,14 +1905,14 @@ def _check_valid_define_directive(context: _t.Context, text: str, file_index: in
     path = "test.cpp"
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
         nonlocal error
-        context.check_equal(pos.file_index, file_index)
+        context.check_equal(pos.context, pos_context)
         text_pos = position_tracker.get_text_pos(pos.pos_in_file)
         file_context = _l.FileContext(path, _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
         _l.FileContextLogger(context.logger, file_context).error(message, *args)
         error = True
-    tokens, end_pos = _tokenize(file_index, text, position_tracker, error_handler)
+    tokens, end_pos = _tokenize(pos_context, text, position_tracker, error_handler)
     context.check_not(error)
-    pos = _cp.Position(file_index, 0)
+    pos = _cp.Position(pos_context, 0)
     directive = _cp.parse_define_directive(tokens, pos, end_pos, error_handler)
     context.check_not(error)
     context.check_is_not_none(directive)
@@ -1929,16 +1929,16 @@ def _check_bad_define_directive(context: _t.Context, text: str, expected_errors:
     errors: list[_Message] = []
     position_tracker = _tp.TextPosTracker()
     path = "test.cpp"
-    file_index = 0
+    pos_context = _cp.RootContext(file_index=0)
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
-        assert pos.file_index == file_index
+        assert pos.context == pos_context
         text_pos = position_tracker.get_text_pos(pos.pos_in_file)
         errors.append(_Message(message % args, path, text_pos))
         file_context = _l.FileContext(path, _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
         _l.FileContextLogger(context.logger, file_context).error(message, *args)
-    tokens, end_pos = _tokenize(file_index, text, position_tracker, error_handler)
+    tokens, end_pos = _tokenize(pos_context, text, position_tracker, error_handler)
     context.check_is_empty(errors)
-    pos = _cp.Position(file_index, 0)
+    pos = _cp.Position(pos_context, 0)
     directive = _cp.parse_define_directive(tokens, pos, end_pos, error_handler)
     context.check_is_none(directive)
     _check_messages(context, errors, expected_errors)
@@ -2001,16 +2001,16 @@ def _check_valid_string_literal(context: _t.Context, text: str, expected_payload
                                 encoding_info: _cp.EncodingInfo | None = None) -> None:
     error = False
     path = "test.cpp"
-    file_index = 0
+    pos_context = _cp.RootContext(file_index=0)
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
         nonlocal error
-        context.check_equal(pos.file_index, file_index)
+        context.check_equal(pos.context, pos_context)
         text_pos = _tp.TextPos(line_no=1, pos_on_line=pos.pos_in_file)
         file_context = _l.FileContext(path, _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
         _l.FileContextLogger(context.logger, file_context).error(message, *args)
         error = True
 
-    pos = _cp.Position(file_index, 0)
+    pos = _cp.Position(pos_context, 0)
     synthetic = False
     result = _cp.unpack_string_literal(text, pos, synthetic, encoding_info or _cp.EncodingInfo(), error_handler)
 
@@ -2026,7 +2026,8 @@ def _check_numeric_escape_error(context: _t.Context, text: str, encoding_info: _
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
         pass
 
-    pos = _cp.Position(0, 0)
+    pos_context = _cp.RootContext(file_index=0)
+    pos = _cp.Position(pos_context, pos_in_file=0)
     synthetic = False
     encoding_info = _cp.EncodingInfo()
     with context.check_raises(_cp.NumericEscapeError):
@@ -2037,15 +2038,15 @@ def _check_invalid_string_literal(context: _t.Context, text: str, expected_error
                                   encoding_info: _cp.EncodingInfo | None = None) -> None:
     errors: list[_Message] = []
     path = "test.cpp"
-    file_index = 0
+    pos_context = _cp.RootContext(file_index=0)
     def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
-        context.check_equal(pos.file_index, file_index)
+        context.check_equal(pos.context, pos_context)
         text_pos = _tp.TextPos(line_no=1, pos_on_line=pos.pos_in_file)
         file_context = _l.FileContext(path, _l.FullTextPos(text_pos.line_no, text_pos.pos_on_line))
         _l.FileContextLogger(context.logger, file_context).error(message, *args)
         errors.append(_Message(message % args, path, text_pos))
 
-    pos = _cp.Position(file_index, 0)
+    pos = _cp.Position(pos_context, 0)
     synthetic = False
     result = _cp.unpack_string_literal(text, pos, synthetic, encoding_info or _cp.EncodingInfo(), error_handler)
 
@@ -2057,11 +2058,11 @@ def _check_invalid_string_literal(context: _t.Context, text: str, expected_error
     context.check_equal(len(errors), len(expected_errors))
 
 
-def _tokenize(file_index: int, cpp_text: str, position_tracker: _tp.TextPosTracker,
+def _tokenize(context: _cp.Context, cpp_text: str, position_tracker: _tp.TextPosTracker,
               error_handler: _cp.ErrorHandler) -> tuple[list[_cp.Token], _cp.Position]:
     tokens: list[_cp.Token] = []
     with io.StringIO(cpp_text) as input_:
-        tokenizer = _cp.Tokenizer(input_, file_index, position_tracker, error_handler)
+        tokenizer = _cp.Tokenizer(input_, context, position_tracker, error_handler)
         while True:
             token = tokenizer.next_token()
             if token.type_ is _cp.TokenType.END_OF_INPUT:
@@ -2118,7 +2119,7 @@ class _PreprocessApplication(_cp.Application):
         return file_index
 
     def resolve_pos(self, pos: _cp.Position) -> _cp.ResolvedPosition:
-        file_entry = self._file_entries[pos.file_index]
+        file_entry = self._file_entries[pos.context.file_index]
         return file_entry.position_tracker(pos.pos_in_file)
 
     @typing.override
@@ -2157,12 +2158,12 @@ class _FileEntry:
 
 
 def _check_tokens(context: _t.Context, tokens: list[_cp.Token], expected_tokens: list[_ExpectedToken],
-                  file_index: int, position_tracker: _tp.TextPosTracker) -> None:
+                  pos_context: _cp.Context, position_tracker: _tp.TextPosTracker) -> None:
     for i, (token, expected) in enumerate(zip(tokens, expected_tokens)):
         subcontext = context.subcontext(1 + i)
         subcontext.check_equal(token.type_, expected[0])
         subcontext.check_equal(token.text, expected[1])
-        subcontext.check_equal(token.pos.file_index, file_index)
+        subcontext.check(token.pos.context == pos_context)
         text_pos = position_tracker.get_text_pos(token.pos.pos_in_file)
         subcontext.check_equal(text_pos.line_no, expected[2])
         subcontext.check_equal(text_pos.pos_on_line, expected[3])

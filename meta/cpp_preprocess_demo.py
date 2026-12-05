@@ -102,14 +102,14 @@ class Application(_cp.Application):
     @typing.override
     def handle_pragma(self, tokens: _cabc.Sequence[_cp.Token], pos: _cp.Position, end_pos: _cp.Position) -> None:
         text = "".join(t.text for t in tokens)
-        entry = self._file_registry.get(pos.file_index)
+        entry = self._file_registry.get(pos.context.file_index)
         rpos = entry.position_tracker(pos.pos_in_file)
         context = _l.FileContext(rpos.path, _l.FullTextPos(rpos.line_no, rpos.pos_on_line))
         _l.FileContextLogger(logger, context).info("Pragma: %s", text)
 
     @typing.override
     def handle_message(self, type_: _cp.MessageType, pos: _cp.Position, message: str, *args: typing.Any) -> None:
-        entry = self._file_registry.get(pos.file_index)
+        entry = self._file_registry.get(pos.context.file_index)
         rpos = entry.position_tracker(pos.pos_in_file)
         context = _l.FileContext(rpos.path, _l.FullTextPos(rpos.line_no, rpos.pos_on_line))
         context_logger = _l.FileContextLogger(logger, context)
@@ -179,7 +179,7 @@ try:
         if no_serialize.value:
             for token in tokens_iter:
                 pos = token.pos
-                entry = file_registry.get(pos.file_index)
+                entry = file_registry.get(pos.context.file_index)
                 rpos = entry.position_tracker(pos.pos_in_file)
                 string = _b.clamped_quote(token.text, 64)
                 if token.synthetic:
