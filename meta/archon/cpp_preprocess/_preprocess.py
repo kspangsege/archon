@@ -252,9 +252,13 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             # Look ahead for opening parenthesis
             tokens = [token]
             found_lparen = False
+            pos: _ct.Position | None = None
             while True:
                 elem = next_elem()
                 if not isinstance(elem, _ct.Token):
+                    assert isinstance(elem, _cd.UnparsedDirective)
+                    direc = elem
+                    pos = direc.pos
                     break
                 token = elem
                 if token.type_ is _ct.TokenType.LPAREN:
@@ -263,10 +267,12 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 if token.type_ in _ct.SPACE:
                     tokens.append(token)
                     continue
+                pos = token.pos
                 break
             if not found_lparen:
                 if isinstance(macro, _cc.PredefinedMacro) and macro.require_paren:
-                    error(invoc_pos, "Expected opening parenthesis after `%s`", name)
+                    assert pos is not None
+                    error(pos, "Expected opening parenthesis after `%s`", name)
                     error_occurred.value = True
                 yield from tokens
                 continue
