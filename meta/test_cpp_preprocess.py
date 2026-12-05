@@ -1463,28 +1463,42 @@ def test_CppPreprocess_ParseDefineDirective(context: _t.Context) -> None:
     ])
 
 
-def test_CppPreprocess_Preprocess_MacroExpansion_Empty(context: _t.Context) -> None:
+def test_CppPreprocess_Preprocess_MacroExpansion_Basics(context: _t.Context) -> None:
     path = "test-1.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
       #define E
       #define M(x) x
       M(E 1)
+      M(2 E)
     """), [
         (_cp.TokenType.WHITESPACE, " ", path, 3, 3, (), False),
         (_cp.TokenType.NUMBER, "1", path, 3, 4, (), False),
         (_cp.TokenType.NEWLINE, "\n", path, 3, 6, (), False),
-    ], 4, 0)
+        (_cp.TokenType.NUMBER, "2", path, 4, 2, (), False),
+        (_cp.TokenType.WHITESPACE, " ", path, 4, 3, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 4, 6, (), False),
+    ], 5, 0)
 
+    # Preprocessing directive cannot occur between tokens of a macro invocation
     path = "test-2.cpp"
     _check_preprocess(context, path, _trim_cpp_text(r"""
-      #define E
-      #define M(x) x
-      M(1 E)
+      #define M()
+      M
+      #
+      ()
+      M(
+      #
+      )
     """), [
-        (_cp.TokenType.NUMBER, "1", path, 3, 2, (), False),
-        (_cp.TokenType.WHITESPACE, " ", path, 3, 3, (), False),
-        (_cp.TokenType.NEWLINE, "\n", path, 3, 6, (), False),
-    ], 4, 0)
+        (_cp.TokenType.IDENTIFIER, "M", path, 2, 0, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 2, 1, (), False),
+        (_cp.TokenType.LPAREN, "(", path, 4, 0, (), False),
+        (_cp.TokenType.RPAREN, ")", path, 4, 1, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 4, 2, (), False),
+        (_cp.TokenType.NEWLINE, "\n", path, 7, 1, (), False),
+    ], 8, 0, expected_errors=[
+        ('Preprocessing directive inside macro argument is not allowed', path, 6, 0),
+    ])
 
 
 def test_CppPreprocess_Preprocess_MacroExpansion_VaOpt(context: _t.Context) -> None:
@@ -1755,10 +1769,8 @@ def test_CppPreprocess_Preprocess_IncludeDirective(context: _t.Context) -> None:
     """), [
         (_cp.TokenType.IDENTIFIER, "foo", root_path, 1, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 1, 3, (), False),
-        (_cp.TokenType.INCLUDE_BEGIN, "", bar_path, 1, 0, (), False),
         (_cp.TokenType.IDENTIFIER, "bar", bar_path, 1, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", bar_path, 1, 3, (), False),
-        (_cp.TokenType.INCLUDE_END, "", bar_path, 2, 0, (), False),
         (_cp.TokenType.IDENTIFIER, "baz", root_path, 3, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 3, 3, (), False),
     ], 4, 0, headers=headers)
@@ -1785,22 +1797,18 @@ def test_CppPreprocess_Preprocess_IncludeDirective(context: _t.Context) -> None:
     """), [
         (_cp.TokenType.IDENTIFIER, "F", root_path, 2, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 2, 1, (), False),
-        (_cp.TokenType.INCLUDE_BEGIN, "", foo_path, 1, 0, (), False),
         (_cp.TokenType.LPAREN, "(", foo_path, 1, 0, (), False),
         (_cp.TokenType.NUMBER, "1", foo_path, 1, 1, (), False),
         (_cp.TokenType.RPAREN, ")", foo_path, 1, 2, (), False),
         (_cp.TokenType.NEWLINE, "\n", foo_path, 1, 3, (), False),
         (_cp.TokenType.IDENTIFIER, "F", foo_path, 2, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", foo_path, 2, 1, (), False),
-        (_cp.TokenType.INCLUDE_END, "", foo_path, 3, 0, (), False),
         (_cp.TokenType.LPAREN, "(", root_path, 4, 0, (), False),
         (_cp.TokenType.NUMBER, "2", root_path, 4, 1, (), False),
         (_cp.TokenType.RPAREN, ")", root_path, 4, 2, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 4, 3, (), False),
         (_cp.TokenType.IDENTIFIER, "F", root_path, 5, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 5, 1, (), False),
-        (_cp.TokenType.INCLUDE_BEGIN, "", bar_path, 1, 0, (), False),
-        (_cp.TokenType.INCLUDE_END, "", bar_path, 1, 0, (), False),
         (_cp.TokenType.LPAREN, "(", root_path, 7, 0, (), False),
         (_cp.TokenType.NUMBER, "3", root_path, 7, 1, (), False),
         (_cp.TokenType.RPAREN, ")", root_path, 7, 2, (), False),
@@ -1833,8 +1841,6 @@ def test_CppPreprocess_Preprocess_IncludeDirective(context: _t.Context) -> None:
       #include <foo.hpp>
       )
     """), [
-        (_cp.TokenType.INCLUDE_BEGIN, "", foo_path, 1, 0, (), False),
-        (_cp.TokenType.INCLUDE_END, "", foo_path, 2, 0, (), False),
         (_cp.TokenType.RPAREN, ")", root_path, 3, 0, (), False),
         (_cp.TokenType.NEWLINE, "\n", root_path, 3, 1, (), False),
     ], 4, 0, expected_errors=[

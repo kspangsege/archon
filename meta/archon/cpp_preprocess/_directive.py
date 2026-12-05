@@ -32,54 +32,30 @@ import archon.cpp_preprocess._tokenize as _ct
 import archon.cpp_preprocess._unpack as _cu
 
 
-
-
-# Is called with the tokens that make up a preprocessing directive starting with the first
-# non-whitespace token that follows the introducing `#` token and ending with the last
-# non-whitespace token on the logical line. For a null directive, zero tokens will be
-# passed. The passed position, `pos`, is the position of the `#` token. The position of the
-# terminating token (`NEWLINE` or `END_OF_INPUT`) is passed as `end_pos`. True will be
-# passed for `end_of_input` if the terminating token was the "end of input" token
-# (`END_OF_INPUT`). Otherwise false will be passed for it.
-#
-# If the directive handler returns a token, that token will be produced by the directive
-# filter in place of the directive. Otherwise the directive filter will produce `None` in
-# place of the directive.
-#
-class DirectiveHandler(typing.Protocol):
-    def __call__(self, tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position,
-                 end_of_input: bool, /) -> _ct.Token | None:
-        ...
-
-
-# The directive filter operates as a streaming wrapper around a tokenizer and scans the
+# The directive separator operates as a streaming wrapper around a tokenizer and scans the
 # token stream for preprocessing directives. Whenever it finds a directive, it removes the
-# corresponding tokens from the token stream and calls the directive handler. All the tokens
-# that make up the logical line that holds the directive are removed from the token
-# stream. This includes the terminating newline token when present. A directive is
+# corresponding tokens from the token stream and returns an `UnparsedDirective` object in
+# their place.
+#
+# All the tokens that make up the logical line that holds the directive are removed from the
+# token stream. This includes the terminating newline token when present. A directive is
 # terminated either by a newline token or by the "end of input" token. Note that the
 # tokenizer assembles logical lines from physical lines through line splicing.
 #
-# Whenever the directive handler is invoked, the directive filter guarantees that the
-# current position of the associated position tracker (see `._tokenize.Tokenizer`) points to
-# the beginning of the logical line that follows the directive, or to the end of the logical
-# line containing the directive if that logical line is terminated by the "end of input"
-# token rather than by a newline token.
+# The directive separator guarantees that when `next_elem()` returns an unparsed directive,
+# the current position of the associated position tracker (see `._tokenize.Tokenizer`)
+# points to the beginning of the logical line that follows the directive, or to the end of
+# the logical line containing the directive if that logical line is terminated by the "end
+# of input" token rather than by a newline token.
 #
-# When an invocation of `next_token()` causes the directive handler to be invoked,
-# `next_token()` returns whatever the directive handler returns, which is either a token or
-# `None`. Otherwise, `next_token()` simply returns the next token, including the final "end
-# of input" token.
-#
-class DirectiveFilter:
-    def __init__(self, tokenizer: _ct.Tokenizer, directive_handler: DirectiveHandler) -> None:
+class DirectiveSeparator:
+    def __init__(self, tokenizer: _ct.Tokenizer) -> None:
         self._tokenizer = tokenizer
-        self._directive_handler = directive_handler
         self._tokens: list[_ct.Token] = []
         self._num_pending = 0
         self._nonwhitespace_seen = False
 
-    def next_token(self) -> _ct.Token | None:
+    def next_elem(self) -> Element:
         n = self._num_pending
         if n > 0:
             token = self._tokens[-n]
@@ -105,6 +81,7 @@ class DirectiveFilter:
             n = len(self._tokens)
             self._num_pending = n - 1
             return self._tokens[0]
+        # At HASH of directive
         pos = token.pos
         self._tokens.clear()
         while True:
@@ -120,12 +97,35 @@ class DirectiveFilter:
         while i < j and self._tokens[i].type_ in _ct.SPACE:
             i += 1
         end_of_input = terminator.type_ is _ct.TokenType.END_OF_INPUT
-        result = self._directive_handler(self._tokens[i:j], pos, terminator.pos, end_of_input)
         if end_of_input:
             self._tokens.clear()
             self._tokens.append(terminator)
             self._num_pending = 1
-        return result
+        return UnparsedDirective(tuple(self._tokens[i:j]), pos, terminator.pos, end_of_input)
+
+
+type Element = _ct.Token | UnparsedDirective
+
+
+# An unparsed preprocessing directive.
+#
+# `tokens` are the tokens that make up the preprocessing directive starting with the first
+# non-whitespace token that follows the introducing `#` token and ending with the last
+# non-whitespace token on the logical line. For a null directive, the list will be empty.
+#
+# `pos` is the position of the `#` token.
+#
+# `end_pos` is the position of the terminating token (`NEWLINE` or `END_OF_INPUT`).
+#
+# `end_of_input` is true if the terminating token was the "end of input" token
+# (`END_OF_INPUT`). Otherwise it is false.
+#
+@dataclasses.dataclass(slots=True, frozen=True)
+class UnparsedDirective:
+    tokens:       tuple[_ct.Token, ...]
+    pos:          _ct.Position
+    end_pos:      _ct.Position
+    end_of_input: bool
 
 
 # This function determines the type of directive made up by the specified tokens, which must

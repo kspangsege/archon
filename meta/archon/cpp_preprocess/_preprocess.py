@@ -161,14 +161,13 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
     include_stack: list[_IncludeStackEntry] = []
     invoc_stack: list[_InvocStackEntry] = []
     active_set: set[str] = set()
-    in_argument = False
     root_invoc_pos: _ct.Position | None = None  # Position of latest outer-most macro invocation
 
-    def process(tokens_iter: typing.Iterator[_ct.Token], error_occurred: _b.Wrap[bool]) -> _cabc.Iterator[_ct.Token]:
-        nonlocal in_argument, root_invoc_pos
+    def process(elems_iter: typing.Iterator[_cd.Element], error_occurred: _b.Wrap[bool]) -> _cabc.Iterator[_ct.Token]:
+        nonlocal root_invoc_pos
 
         base_level = len(invoc_stack)
-        def next_token() -> _ct.Token:
+        def next_elem() -> _cd.Element:
             while len(invoc_stack) > base_level:
                 entry = invoc_stack[-1]
                 if entry.read_pos < len(entry.replacement):
@@ -176,7 +175,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     entry.read_pos += 1
                     return token
                 pop_invoc()
-            return next(tokens_iter)
+            return next(elems_iter)
 
         tokens:        list[_ct.Token]
         tokens_offset: int
@@ -204,23 +203,31 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 arg_tokens = []
             return _cc.MacroArg(arg_tokens, closing_delim.pos)
 
-        token = next_token()
+        elem = next_elem()
         while True:
+            if not isinstance(elem, _ct.Token):
+                assert isinstance(elem, _cd.UnparsedDirective)
+                assert not invoc_stack
+                direc = elem
+                directive_handler(direc.tokens, direc.pos, direc.end_pos, direc.end_of_input)
+                elem = next_elem()
+                continue
+            token = elem
             if token.type_ is not _ct.TokenType.IDENTIFIER:
                 yield token
                 if token.type_ is not _ct.TokenType.END_OF_INPUT:
-                    token = next_token()
+                    elem = next_elem()
                     continue
                 break
             name = token.text
             macro = macro_registry.get(name)
             if macro is None:
                 yield token
-                token = next_token()
+                elem = next_elem()
                 continue
             if name in active_set:
                 yield dataclasses.replace(token, type_=_ct.TokenType.BLOCKED_IDENTIFIER)
-                token = next_token()
+                elem = next_elem()
                 continue
             invoc_pos = token.pos
             if not invoc_stack:
@@ -239,13 +246,17 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     push_invoc(name, replacement, invoc_pos)
                 else:
                     error_occurred.value = True
-                token = next_token()
+                elem = next_elem()
                 continue
 
+            # Look ahead for opening parenthesis
             tokens = [token]
             found_lparen = False
             while True:
-                token = next_token()
+                elem = next_elem()
+                if not isinstance(elem, _ct.Token):
+                    break
+                token = elem
                 if token.type_ is _ct.TokenType.LPAREN:
                     found_lparen = True
                     break
@@ -261,13 +272,18 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 continue
 
             # Function-like macro
-            in_argument = True
             tokens = []
             tokens_offset = 0
             arg_delims = []
             paren_level = 1
             while True:
-                token = next_token()
+                elem = next_elem()
+                if not isinstance(elem, _ct.Token):
+                    assert isinstance(elem, _cd.UnparsedDirective)
+                    direc = elem
+                    error(direc.pos, "Preprocessing directive inside macro argument is not allowed")
+                    continue
+                token = elem
                 if token.type_ is _ct.TokenType.IDENTIFIER:
                     if token.text in active_set:
                         token = dataclasses.replace(token, type_=_ct.TokenType.BLOCKED_IDENTIFIER)
@@ -281,14 +297,13 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     if paren_level == 0:
                         record_arg(token)
                         break
-                elif token.type_ is _ct.TokenType.END_OF_INPUT or token.type_ is _ct.TokenType.INCLUDE_END:
+                elif token.type_ is _ct.TokenType.END_OF_INPUT or token.type_ is _ct.TokenType.END_OF_INCLUDE:
                     error(token.pos, "Expected closing parenthesis or comma in invocation of function-like macro %s",
                           _b.clamped_quote(name, 64))
                     error_occurred.value = True
                     break
                 tokens.append(token)
                 continue
-            in_argument = False
             if paren_level > 0:
                 continue
 
@@ -297,7 +312,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 pos = arg_delims[-1].pos
                 error(pos, "Too few arguments in invocation of function-like macro %s", _b.clamped_quote(name, 64))
                 error_occurred.value = True
-                token = next_token()
+                elem = next_elem()
                 continue
             is_variadic = signature.params is not None and signature.is_variadic
             if not is_variadic and len(arg_delims) > n and (len(arg_delims) > 1 or get_arg(0, 1).tokens):
@@ -313,7 +328,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     pos = arg.tokens[0].pos if arg.tokens else arg.end_pos
                 error(pos, "Too many arguments in invocation of function-like macro %s", _b.clamped_quote(name, 64))
                 error_occurred.value = True
-                token = next_token()
+                elem = next_elem()
                 continue
 
             arguments = [get_arg(i, i + 1) for i in range(n)]
@@ -331,7 +346,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 push_invoc(name, replacement, invoc_pos)
             else:
                 error_occurred.value = True
-            token = next_token()
+            elem = next_elem()
 
     def push_invoc(macro_name: str, replacement: list[_ct.Token], invoc_pos: _ct.Position) -> None:
         assert macro_name not in active_set
@@ -570,18 +585,15 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 tokens.append(token_2)
 
     def directive_handler(tokens: _cabc.Sequence[_ct.Token], pos: _ct.Position, end_pos: _ct.Position,
-                          end_of_input: bool) -> _ct.Token | None:
-        if in_argument:
-            error(pos, "Preprocessing directive inside macro argument is not allowed")
-            return None
+                          end_of_input: bool) -> None:
         result = _cd.preparse_directive(tokens, error)
         if result is None:
-            return None
+            return
         directive_type, remaining_tokens = result
         macro: _Macro | None
         match directive_type:
             case _cd.DirectiveType.NULL:
-                return None
+                return
             case _cd.DirectiveType.IF:
                 raise NotImplementedError         
             case _cd.DirectiveType.IFDEF:
@@ -601,7 +613,7 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
             case _cd.DirectiveType.INCLUDE:
                 include_directive = _cd.parse_include_directive(remaining_tokens, pos, end_pos, macro_expand, error)
                 if include_directive is None:
-                    return None
+                    return
                 includer_index = include_stack[-1].file_index if include_stack else root_file_index
                 file_index = app.resolve_include(include_directive.path, include_directive.resolution_type,
                                                  includer_index)
@@ -609,10 +621,10 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                     match include_directive.resolution_type:
                         case _cd.ResolutionType.BRACKETED:
                             error(pos, "Cannot find header <%s>", include_directive.path)
-                            return None
+                            return
                         case _cd.ResolutionType.QUOTED:
                             error(pos, 'Cannot find source file "%s"', include_directive.path)
-                            return None
+                            return
                     typing.assert_never(include_directive.resolution_type)
                 source = app.open_file(file_index)
                 text_pos_tracker = source.position_tracker.text_pos_tracker
@@ -621,19 +633,19 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 ensure_final_newline = not end_of_input
                 tokenizer = _ct.Tokenizer(source.input_, file_index, text_pos_tracker, error,
                                           ensure_final_newline=ensure_final_newline)
-                directive_filter = _cd.DirectiveFilter(tokenizer, directive_handler)
-                entry = _IncludeStackEntry(file_index, source, directive_filter)
+                directive_separator = _cd.DirectiveSeparator(tokenizer)
+                entry = _IncludeStackEntry(file_index, source, directive_separator)
                 include_stack.append(entry)
-                return _ct.Token(_ct.TokenType.INCLUDE_BEGIN, "", _ct.Position(file_index, 0))
+                return
             case _cd.DirectiveType.DEFINE:
                 define_directive = _cd.parse_define_directive(remaining_tokens, pos, end_pos, error)
                 if define_directive is None:
-                    return None
+                    return
                 signature = define_directive.signature
                 name = signature.name
                 if name in builtin_macros:
                     error(pos, "Cannot define built-in macro `%s`", name)
-                    return None
+                    return
                 existing = macro_registry.get(name)
                 if existing:
                     # Identical redefinition is a no-op
@@ -641,31 +653,31 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                             _same_macro_signature(existing.signature, signature) and
                             _same_replacement_list(existing.replacement, define_directive.replacement))
                     if same:
-                        return None
+                        return
                     error(pos, "Redefinition of macro %s", _b.clamped_quote(name, 64))
                     # FIXME: Consider logging separate message ("note" level) pointing to
                     # position of preexisting definition    
-                    return None
+                    return
                 macro = _RegularMacro(signature, define_directive.replacement, define_directive.pos)
                 macro_registry[name] = macro
-                return None
+                return
             case _cd.DirectiveType.UNDEF:
                 undef_directive = _cd.parse_undef_directive(remaining_tokens, pos, end_pos, error)
                 if undef_directive is None:
-                    return None
+                    return
                 if undef_directive.name in builtin_macros:
                     error(pos, "Cannot undefine built-in macro `%s`", undef_directive.name)
-                    return None
+                    return
                 macro = macro_registry.get(undef_directive.name)
                 if macro is None:
-                    return None  # No-op
+                    return  # No-op
                 del macro_registry[undef_directive.name]
-                return None
+                return
             case _cd.DirectiveType.LINE:
                 line_directive = _cd.parse_line_directive(remaining_tokens, pos, end_pos, macro_expand,
                                                           config.encoding_info, error)
                 if line_directive is None:
-                    return None
+                    return
                 # A `#line` directive applies to the first physical line that follows the
                 # last physical line of the directive. Therefore, if the directive is
                 # terminated by the end of input, there is nothing for it to apply to. Had
@@ -673,11 +685,11 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 # in the file, the directive would still have applied to the "end of input"
                 # token.
                 if end_of_input:
-                    return None
+                    return
                 # Since the directive is terminated by a newline token, the current line
                 # index of the position tracker is the index of the first physical line that
                 # follows the directive, which is the target line index of the directive
-                # (guaranteed by the directive filter).
+                # (guaranteed by the directive separator).
                 if include_stack:
                     top = include_stack[-1]
                     assert end_pos.file_index == top.file_index
@@ -688,18 +700,18 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
                 line_index_base = source.position_tracker.current_line_index
                 line_no_base = line_directive.line_no
                 source.position_tracker.add_override(line_directive.path, line_index_base, line_no_base)
-                return None
+                return
             case _cd.DirectiveType.ERROR:
                 text = "".join(token.reconstruct() for token in remaining_tokens)
                 app.handle_message(MessageType.ERROR, pos, "#error %s", text)
-                return None
+                return
             case _cd.DirectiveType.WARNING:
                 text = "".join(token.reconstruct() for token in remaining_tokens)
                 app.handle_message(MessageType.WARNING, pos, "#warning %s", text)
-                return None
+                return
             case _cd.DirectiveType.PRAGMA:
                 app.handle_pragma(remaining_tokens, pos, end_pos)
-                return None
+                return
         typing.assert_never(directive_type)
 
     def error(pos: _ct.Position, message: str, *args: typing.Any) -> None:
@@ -873,15 +885,17 @@ def _preprocess(root_file_index: int, root_source: Source, app: Application,
 
     text_pos_tracker = root_source.position_tracker.text_pos_tracker
     tokenizer = _ct.Tokenizer(root_source.input_, root_file_index, text_pos_tracker, error)
-    directive_filter = _cd.DirectiveFilter(tokenizer, directive_handler)
-    iterator = _TokenIterator(directive_filter, include_stack, error)
+    directive_separator = _cd.DirectiveSeparator(tokenizer)
+    iterator = _ElementIterator(directive_separator, include_stack, error)
     error_occurred = _b.Wrap(False)
     try:
         for token in process(iterator, error_occurred):
-            if token.type_ is not _ct.TokenType.BLOCKED_IDENTIFIER:
-                yield token
+            if token.type_ is _ct.TokenType.BLOCKED_IDENTIFIER:
+                yield dataclasses.replace(token, type_=_ct.TokenType.IDENTIFIER)
                 continue
-            yield dataclasses.replace(token, type_=_ct.TokenType.IDENTIFIER)
+            if token.type_ is _ct.TokenType.END_OF_INCLUDE:
+                continue
+            yield token
     finally:
         for entry in include_stack:
             entry.source.input_.close()
@@ -897,9 +911,9 @@ class _RegularMacro(_cc.MacroBase):
 
 @dataclasses.dataclass(slots=True, frozen=True)
 class _IncludeStackEntry:
-    file_index:       int
-    source:           Source
-    directive_filter: _cd.DirectiveFilter
+    file_index:          int
+    source:              Source
+    directive_separator: _cd.DirectiveSeparator
 
 
 @dataclasses.dataclass(slots=True)
@@ -928,34 +942,36 @@ class _ExpandError(Exception):
     pass
 
 
-class _TokenIterator(_cabc.Iterator[_ct.Token]):
-    def __init__(self, root_directive_filter: _cd.DirectiveFilter, include_stack: list[_IncludeStackEntry],
+class _ElementIterator(_cabc.Iterator[_cd.Element]):
+    def __init__(self, root_directive_separator: _cd.DirectiveSeparator, include_stack: list[_IncludeStackEntry],
                  error_handler: _ct.ErrorHandler) -> None:
-        self._root_directive_filter = root_directive_filter
+        self._root_directive_separator = root_directive_separator
         self._include_stack = include_stack
         self._error_handler = error_handler
         self._at_end = False
 
     @typing.override
-    def __next__(self) -> _ct.Token:
+    def __next__(self) -> _cd.Element:
         token: _ct.Token | None
         while True:
             if not self._include_stack:
                 if self._at_end:
                     raise StopIteration
-                token = self._root_directive_filter.next_token()
-                if token is None:
-                    continue
+                elem = self._root_directive_separator.next_elem()
+                if not isinstance(elem, _ct.Token):
+                    return elem
+                token = elem
                 break
             top = self._include_stack[-1]
-            token = top.directive_filter.next_token()
-            if token is None:
-                continue
+            elem = top.directive_separator.next_elem()
+            if not isinstance(elem, _ct.Token):
+                return elem
+            token = elem
             if token.type_ is not _ct.TokenType.END_OF_INPUT:
                 break
             top.source.input_.close()
             self._include_stack.pop()
-            return _ct.Token(_ct.TokenType.INCLUDE_END, "", token.pos)
+            return _ct.Token(_ct.TokenType.END_OF_INCLUDE, "", token.pos)
         token_type = token.type_
         if token_type is _ct.TokenType.IDENTIFIER:
             if not _cd.verify_no_va_names(token.text, token.pos, self._error_handler, synthetic=False):

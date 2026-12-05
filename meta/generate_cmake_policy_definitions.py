@@ -72,53 +72,45 @@ class Error(Exception):
 
 tracker = _tp.TextPosTracker()
 
+
 def extract_macro_definition() -> _cp.DefineDirective:
-    define_directive: _cp.DefineDirective | None = None
-    class Found(Exception):
-        pass
     try:
         with open(path) as file_:
             file_index = 0
             tokenizer = _cp.Tokenizer(file_, file_index, tracker, error_handler)
-            def directive_handler(tokens: _cabc.Sequence[_cp.Token], pos: _cp.Position, end_pos: _cp.Position,
-                                  end_of_input: bool) -> None:
-                nonlocal define_directive
-                result = _cp.preparse_directive(tokens, error_handler)
-                assert result
-                directive_type, remaining_tokens = result
-                if directive_type is not _cp.DirectiveType.DEFINE:
-                    return
-                directive = _cp.parse_define_directive(remaining_tokens, pos, end_pos, error_handler)
-                assert directive
-                signature = directive.signature
-                if signature.name != MACRO_NAME:
-                    return
-                if signature.params is None:
-                    error_handler(pos, "Unexpected object-like macro")
-                    assert False
-                if signature.is_variadic:
-                    error_handler(pos, "Unexpected variadic macro")
-                    assert False
-                if signature.params != MACRO_PARAMS:
-                    error_handler(pos, "Unexpected macro parameters")
-                    assert False
-                define_directive = directive
-                raise Found
-            directive_filter = _cp.DirectiveFilter(tokenizer, directive_handler)
+            directive_separator = _cp.DirectiveSeparator(tokenizer)
             while True:
-                token = directive_filter.next_token()
-                if token is None:
-                    continue
-                if token.type_ is _cp.TokenType.END_OF_INPUT:
-                    error_handler(token.pos, "Macro %s not found" % MACRO_NAME)
-                    assert False
+                elem = directive_separator.next_elem()
+                match elem:
+                    case _cp.Token() as token:
+                        if token.type_ is _cp.TokenType.END_OF_INPUT:
+                            error_handler(token.pos, "Macro %s not found" % MACRO_NAME)
+                            assert False
+                    case _cp.UnparsedDirective() as direc:
+                        result = _cp.preparse_directive(direc.tokens, error_handler)
+                        assert result
+                        directive_type, remaining_tokens = result
+                        if directive_type is not _cp.DirectiveType.DEFINE:
+                            continue
+                        define = _cp.parse_define_directive(remaining_tokens, direc.pos, direc.end_pos, error_handler)
+                        assert define
+                        signature = define.signature
+                        if signature.name != MACRO_NAME:
+                            continue
+                        if signature.params is None:
+                            error_handler(direc.pos, "Unexpected object-like macro")
+                            assert False
+                        if signature.is_variadic:
+                            error_handler(direc.pos, "Unexpected variadic macro")
+                            assert False
+                        if signature.params != MACRO_PARAMS:
+                            error_handler(direc.pos, "Unexpected macro parameters")
+                            assert False
+                        return define
     except FileNotFoundError as e:
         logger.error("Failed to open %s: %s", _b.quote(str(path)), e.strerror)
-        assert False
-    except Found:
-        assert define_directive
-        return define_directive
-    assert False
+        raise Error from None
+
 
 def error_handler(pos: _cp.Position, message: str, *args: typing.Any) -> None:
     assert pos.file_index == 0
